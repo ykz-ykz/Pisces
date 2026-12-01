@@ -1,0 +1,84 @@
+# A = productive affix; S = selected sense; R = historical root; C = combining form; H = historical suffix.
+# Columns: type, form, short learner gloss, example members, optional source.
+A	-ness	性质或状态	kindness darkness softness weakness happiness
+A	-ful	充满；具有	helpful useful careful hopeful thoughtful
+A	-less	缺少；没有	helpless harmless useless homeless endless
+A	-ment	行为或结果	development movement agreement improvement achievement
+A	-able	能够被……的	readable washable reusable adjustable affordable
+A	-ible	能够……的	accessible reversible convertible digestible
+A	-ish	有点；像……的	childish foolish greenish reddish boyish
+A	-ship	身份或关系	friendship membership citizenship partnership leadership
+A	-hood	身份或时期	childhood adulthood motherhood fatherhood
+A	-ity	性质或状态	activity ability stability flexibility equality
+S	-ism	主义或体系	socialism capitalism realism idealism liberalism nationalism
+A	-ist	从事或信奉的人	artist scientist socialist journalist
+A	-ize	使成为；使……化	modernize legalize standardize normalize
+A	-ise	使成为；使……化	modernise legalise standardise normalise
+A	-ation	行为或过程	adaptation exploration registration preparation
+A	-tion	行为或结果	protection collection invention inspection
+A	-ive	具有……性质的	protective creative supportive productive
+A	-ous	具有……的	dangerous poisonous mountainous courageous
+S	-al	与……有关的	seasonal national musical cultural personal regional
+S	-al	行为或结果	arrival refusal removal approval renewal
+S	-en	使变得	shorten widen strengthen soften darken deepen lengthen weaken loosen lighten
+S	-en	由……制成	wooden golden woollen silken earthen
+A	-like	像……一样	childlike lifelike dreamlike
+A	mis-	错误地	misread misunderstand misjudge misuse misspell
+A	pre-	预先；在前	preheat prepay preschool prewar
+A	post-	在……之后	postwar postmodern postgraduate
+S	over-	过度	overeat overwork overcook overestimate overload overheat oversleep overpay
+S	under-	不足；低于	underpay underestimate undercook underweight underfund understate
+A	non-	非；无	nonfiction nonsense nonstop nonviolent
+A	anti-	反对；抵抗	antiwar antivirus antisocial
+A	inter-	在……之间	international interconnect intercity interpersonal
+A	co-	共同	coauthor coworker coexist cofounder
+A	sub-	在……之下	subsoil subgroup subsection subcategory
+A	super-	超出；高于	superhuman superstar superpower
+A	multi-	多个；多种	multilingual multicultural multimedia multicolored
+A	semi-	半；部分	semicircle semifinal semiconscious
+A	bi-	二；双	bilingual bicycle bimonthly
+A	tri-	三	tricycle triangle tricolor
+A	neo-	新；复兴	neoclassical neonatal neoliberal
+S	un-	否定；不	unkind unknown unfair unsafe unclear unhappy unhelpful unable unusual unnecessary uncertain uncomfortable unlucky unhealthy untidy uneasy untrue
+S	un-	解除；逆转	unlock untie unfold unzip uncover unwrap unplug unwind unpack undo
+S	re-	再次；重新	reread rewrite rebuild replay reuse restart reopen refill reheat reprint repaint rejoin reconnect rethink redesign reshape reappear reorganize renew
+S	-er	做某事的人	teacher runner writer reader singer farmer worker painter dancer driver learner speaker baker researcher player swimmer photographer designer
+S	-er	工具或设备	toaster mixer blender opener printer dryer cooker scanner
+S	-er	比较级	bigger smaller faster slower taller shorter longer stronger younger older happier colder warmer brighter darker lighter deeper harder softer higher lower
+S	-est	最高级	biggest smallest fastest tallest longest strongest happiest highest
+S	-ed	过去式或过去分词	registered played worked walked studied stopped used loved helped opened called
+S	-ing	动词的 -ing 形式	running swimming walking studying playing learning reading writing working making helping
+S	-s	名词复数	books cats dogs apples houses friends teachers students words days
+S	-or	做某事的人	actor director inventor inspector editor instructor translator creator visitor
+S	-ly	以……方式	happily slowly quietly quickly clearly safely kindly carefully easily badly softly suddenly openly truly widely
+S	-ly	具有……特点	friendly lovely lively costly brotherly motherly
+S	dis-	否定；相反	disagree dislike distrust disapprove dishonest disloyal
+S	dis-	除去；逆转	disconnect disarm disassemble dismount displace
+S	in-	否定；不	inactive inaccurate incomplete indirect invisible incapable insensitive
+S	im-	否定；不	impossible impatient imperfect impolite immature immoral
+S	il-	否定；不	illegal illogical illiterate illegible
+S	ir-	否定；不	irregular irrelevant irresponsible irrational irreversible
+R	spect	看；观察	inspect spectator spectacle inspection inspector retrospective prospect	https://en.wiktionary.org/wiki/spectator
+R	port	携带；运送	portable transport import export porter portability transportation	https://en.wiktionary.org/wiki/portable
+R	scrib / script	写	describe prescribe transcribe manuscript inscription description prescription	https://en.wiktionary.org/wiki/manuscript
+R	dict	说；宣告	dictate dictation predict contradict prediction verdict	https://en.wiktionary.org/wiki/dictation
+R	aud	听	audio audible audience auditory audition inaudible	https://en.wiktionary.org/wiki/audible
+R	vid / vis	看；看见	video visible vision visual visibility invisible revise	https://en.wiktionary.org/wiki/visible
+C	bio-	生命	biology biography biological biotechnology biodiversity biosphere microbiology	https://en.wiktionary.org/wiki/bio-
+C	geo-	地球；土地	geography geology geometry geothermal geologist geographic	https://en.wiktionary.org/wiki/geo-
+R	graph	写；记录	graph graphic autograph biography geography photography photograph	https://en.wiktionary.org/wiki/-graph
+R	phon	声音	telephone microphone phonetic phonology phonograph symphony	https://en.wiktionary.org/wiki/phonology
+C	tele-	远；远距离	telephone telescope television telegraph telecommunication telephoto	https://en.wiktionary.org/wiki/tele-
+R	chron	时间	chronic chronology chronological synchronize chronicle anachronism	https://en.wiktionary.org/wiki/chronology
+R	therm	热	thermal thermometer thermostat geothermal thermodynamics	https://en.wiktionary.org/wiki/thermo-
+C	photo-	光	photograph photography photosynthesis photon photocell	https://en.wiktionary.org/wiki/photo-
+R	hydr	水	hydrate hydration hydrogen hydraulic hydrology dehydrate	https://en.wiktionary.org/wiki/hydro-
+H	-logy	学科；研究	biology geology psychology ecology sociology phonology hydrology	https://en.wiktionary.org/wiki/-logy
+# Selected common inflections (the upstream download contains derivations).
+I	-er	比较级	bigger:big smaller:small faster:fast slower:slow taller:tall shorter:short longer:long stronger:strong younger:young older:old happier:happy colder:cold warmer:warm brighter:bright darker:dark lighter:light deeper:deep harder:hard softer:soft higher:high lower:low
+I	-est	最高级	biggest:big smallest:small fastest:fast tallest:tall longest:long strongest:strong happiest:happy highest:high
+I	-ed	过去式或过去分词	registered:register played:play worked:work walked:walk studied:study stopped:stop used:use loved:love helped:help opened:open called:call
+I	-ing	动词的 -ing 形式	running:run swimming:swim walking:walk studying:study playing:play learning:learn reading:read writing:write working:work making:make helping:help
+I	-s	名词复数	cats:cat dogs:dog apples:apple friends:friend teachers:teacher students:student
+# Stop a pedagogical decomposition here even if the historical database proposes one.
+B	happy corner father mother brother other together butter water flower power silver size business understand department apartment inflammable resign uncle union early only really very never clever liver summer whether former latter enter number after matter discover recover react record research repeat remark receive release

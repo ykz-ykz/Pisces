@@ -1,0 +1,20 @@
+Pisces English morphology data
+
+MorphyNet, by Khuyagbaatar Batsuren, Gábor Bella and Fausto Giunchiglia (2021).
+Paper: https://aclanthology.org/2021.sigmorphon-1.5/
+Source: https://github.com/kbatsuren/MorphyNet/tree/378144f64df58c78db5245af19d16a511ccecf3a/eng
+MorphyNet draws on Wiktionary contributors. The source English derivational TSV and
+the Pisces en-v1.bin index derived from it are licensed under CC BY-SA 3.0.
+https://creativecommons.org/licenses/by-sa/3.0/
+Changes: word and affix identifiers, binary encoding, sorting and reverse indexes.
+
+Historical root references: English Wiktionary contributors. Individual entries
+are linked in morphology.tsv. The curated morphology.tsv learning table, with
+short Chinese descriptions and selected examples, is available under CC BY-SA 4.0.
+https://en.wiktionary.org/wiki/Wiktionary:Copyrights
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Short Chinese glosses and frequency ranks: ECDICT, by Linwei and contributors.
+https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a
+Changes: vocabulary selection, shortened glosses and learner-sense corrections.
+The upstream MIT license is included in morph-gloss.zip (ECDICT-LICENSE.txt).

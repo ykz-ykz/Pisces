@@ -1,0 +1,19 @@
+# Local build and editor output
+/Pisces.exe
+*.pdb
+.vs/
+bin/
+obj/
+# Local test material and application state
+/examples/
+.env
+.env.*
+key.bin
+ignored-update.txt
+RecentTranslations/
+Usage/
+SpeechCache/
+Practice/
+*.user
+*.pfx
+*.pem

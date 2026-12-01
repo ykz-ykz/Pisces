@@ -1,0 +1,14 @@
+python|9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38|https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip
+wheel|3046e63ba9dea9b43c990c6a4e30636d14bf3c362ef26921ee7e61c59b60dcb5|https://files.pythonhosted.org/packages/77/91/3ebc49641ff98439762ad864f67ac6e90e94605b0e8a8f8c21335852f742/pronunciada-1.1.7-py3-none-any.whl
+wheel|e8d1d06e1fd9f872c3055b3b014686a84139781d9372c7e62c178c40aca4bf81|https://files.pythonhosted.org/packages/77/23/b1b1918fa8072d261d167f9bd03b088979d92e71100d6d117999cf28543c/kaldi_native_fbank-1.23.3-cp313-cp313-win_amd64.whl
+wheel|e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68|https://files.pythonhosted.org/packages/45/74/bb9161943fb65caf24e4bb04c788f5c7815e6cb78ac595e7f46781033c82/numpy-2.5.5-cp313-cp313-win_amd64.whl
+wheel|c7f9aa98036ba2a47aa041a4a8c6d0a1f7bfe1bde44c131dcd15ce334f2f148d|https://files.pythonhosted.org/packages/6f/ee/a776ccc71ba54de3739c20c7c815d9695c55db1d08e2b3c621452676c23f/onnxruntime-1.32.0-cp313-cp313-win_amd64.whl
+wheel|a300819d441e078a5608c0d3c709796bb548136058fda017ae51d425b44fd353|https://files.pythonhosted.org/packages/8a/55/b77bda4e5e5f5971fb51b07663694690e9afdb9402136c16a522bd621cad/protobuf-7.36.2-cp310-abi3-win_amd64.whl
+wheel|299491d3499460fb1b74bb4bd78b57ffc2d243a5fafa7b6ec1b264875c78453e|https://files.pythonhosted.org/packages/ed/97/b39c18ac1df45e755ca22b8b00e872929da5d107998a207a5e4ac831bfda/soundfile-0.14.0-py2.py3-none-win_amd64.whl
+wheel|1aa5645c30469b09530c4ebca77ebf8f17618293c58f8549cb1a543a50236e7d|https://files.pythonhosted.org/packages/60/a6/8b149b2c3f2e11aaa1618ef64500b45f50f22c57a977a4dff1aff1f91042/cffi-2.1.1-cp313-cp313-win_amd64.whl
+wheel|7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4|https://files.pythonhosted.org/packages/e8/2d/d2a548598be01649e2d46231d151a6c56d10b964d94043a335ae56ea2d92/flatbuffers-25.12.19-py2.py3-none-any.whl
+wheel|81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2|https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl
+wheel|a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e|https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl
+wheel|481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8|https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl
+tokens|f8e042a0c9130532b22d03ec7cae2f75a23fbec70c450c31a8efb51787b2b8fe|https://huggingface.co/anyspeech/zipa-small-crctc-500k/resolve/dfe87c97662606fa6db90ad06f627d4363314744/tokens.txt
+model|17156f4e9342140d795fc24f65637a51109a0c5f4958771801f5fbfa4dc042d5|https://huggingface.co/kimitonatsu/pronunciada/resolve/5859863ba5b627e5690c5ac707be723af2ea2f7f/zipa-small-crctc-500k/model.q4.onnx
