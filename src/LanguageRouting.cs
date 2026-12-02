@@ -95,5 +95,27 @@ namespace Pisces
             catch(COMException) {}
             return word.Length<=2 ? word : null;
         }
+        internal static bool HasDistinctScript(string code)
+        {
+            switch(code)
+            {
+                case "ko": case "ru": case "uk": case "ar": case "fa": case "ur":
+                case "hi": case "bn": case "ta": case "th": case "el": case "he": return true;
+                default: return false;
+            }
+        }
+        internal static bool IsSingleWord(string text,string code)
+        {
+            if(String.IsNullOrWhiteSpace(text))return false;
+            string lang=code;
+            if(String.IsNullOrEmpty(lang) || lang=="other")
+            {
+                var scripts=Letters(text);
+                if((scripts & Script.Kana)!=0)lang="ja";
+                else if((scripts & Script.Han)!=0)lang="zh";
+                else if((scripts & Script.Thai)!=0)lang="th";
+            }
+            return DictionaryTerm(text,lang)!=null;
+        }
     }
 }

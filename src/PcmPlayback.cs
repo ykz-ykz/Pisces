@@ -106,12 +106,12 @@ namespace Pisces
             if(device!=IntPtr.Zero)waveOutReset(device);
             for(int i=0;i<headers.Length;i++)
             {
-                if(prepared[i])waveOutUnprepareHeader(device,headers[i],HeaderSize);
+                if(prepared[i] && waveOutUnprepareHeader(device,headers[i],HeaderSize)!=0)continue;
                 if(headers[i]!=IntPtr.Zero)Marshal.FreeHGlobal(headers[i]);
                 if(buffers[i]!=IntPtr.Zero)Marshal.FreeHGlobal(buffers[i]);
             }
-            if(device!=IntPtr.Zero)waveOutClose(device);
-            changed.Dispose();
+            bool closed=device==IntPtr.Zero || waveOutClose(device)==0;
+            if(closed)changed.Dispose();
         }
     }
 }

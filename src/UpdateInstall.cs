@@ -42,7 +42,8 @@ namespace Pisces
                     cancel.ThrowIfCancellationRequested();
                     string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Pisces","Updater");
                     Directory.CreateDirectory(folder);
-                    string helper=Path.Combine(folder,"Pisces.Update.exe");
+                    foreach(var stale in Directory.EnumerateFiles(folder,"Pisces.Update*.exe"))Clean(stale);
+                    string helper=Path.Combine(folder,"Pisces.Update."+id+".exe");
                     File.Copy(target,helper,true);
                     using(var ready=new EventWaitHandle(false,EventResetMode.ManualReset,Signal(id,"ready")))
                     using(var worker=Process.Start(new ProcessStartInfo(helper,"--apply-update "+current.Id+" "+
@@ -50,7 +51,13 @@ namespace Pisces
                             UseShellExecute=false,WorkingDirectory=folder
                         })){
                         handedOff=await Task.Run(()=>ready.WaitOne(10000)).ConfigureAwait(false);
-                        if(!handedOff)throw new IOException("更新助手未能就绪，当前版本仍可使用。");
+                        if(!handedOff)
+                        {
+                            try {if(!worker.HasExited)worker.Kill();}
+                            catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+                            Clean(helper);
+                            throw new IOException("更新助手未能就绪，当前版本仍可使用。");
+                        }
                     }
                 }finally{if(!handedOff)Clean(staged);}
             }
@@ -83,10 +90,13 @@ namespace Pisces
                     target=parent.MainModule.FileName;
                     if(Hash(target)!=Hash(self.MainModule.FileName))return;
                     staged=Staged(target,id);backup=staged+".bak";
-                    Verify(staged,args[4],version);
-                    ready.Set();
-                    if(!parent.WaitForExit(45000))throw new IOException("原程序仍在运行。");
-                    stopped=true;
+                    using(var guard=new FileStream(staged,FileMode.Open,FileAccess.Read,FileShare.Read))
+                    {
+                        Verify(staged,args[4],version);
+                        ready.Set();
+                        if(!parent.WaitForExit(45000))throw new IOException("原程序仍在运行。");
+                        stopped=true;
+                    }
                 }
                 using(var started=new EventWaitHandle(false,EventResetMode.ManualReset,Signal(id,"started"))){
                     File.Replace(staged,target,backup);replaced=true;

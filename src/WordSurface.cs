@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -17,8 +18,8 @@ namespace Pisces
     internal sealed class WordSurface : Grid
     {
         internal readonly TextBlock Text;
-        // The summary can end in inline buttons. Only its translation Run belongs to the selection.
-        internal Run SelectableRun { get; set; }
+        // The summary can end in inline buttons. Only the translation belongs to the selection.
+        internal Inline SelectableText { get; set; }
         readonly Func<bool> available;
         readonly Action<Reading> open;
         readonly DispatcherTimer scrollTimer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(35) };
@@ -74,31 +75,64 @@ namespace Pisces
         }
         TextRange Hit(Point point)
         {
+            if(SelectableText is Span)
+            {
+                var node=Text.InputHitTest(point) as DependencyObject;
+                while(node!=null && node!=Text)
+                {
+                    var word=node as PracticeWord;
+                    if(word!=null)return new TextRange(word.Slot.ContentStart,word.Slot.ContentEnd);
+                    node=node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node);
+                }
+            }
             var p=Text.GetPositionFromPoint(point,false);
             if(p==null)return null;
             var hit=Cell(p,p.GetNextInsertionPosition(LogicalDirection.Forward),point) ??
                 Cell(p.GetNextInsertionPosition(LogicalDirection.Backward),p,point);
-            if(hit==null || SelectableRun==null)return hit;
-            if(hit.Start.CompareTo(SelectableRun.ContentStart)>=0 && hit.End.CompareTo(SelectableRun.ContentEnd)<=0)return hit;
+            if(hit==null || SelectableText==null)return hit;
+            if(hit.Start.CompareTo(SelectableText.ContentStart)>=0 && hit.End.CompareTo(SelectableText.ContentEnd)<=0)return hit;
             var start=TextBoundary(hit.Start);var end=TextBoundary(hit.End);
             return start.CompareTo(end)<0 ? new TextRange(start,end) : null;
         }
         TextPointer TextBoundary(TextPointer at)
         {
-            if(SelectableRun==null)return at;
-            if(at.CompareTo(SelectableRun.ContentStart)<0)return SelectableRun.ContentStart;
-            return at.CompareTo(SelectableRun.ContentEnd)>0 ? SelectableRun.ContentEnd : at;
+            if(SelectableText==null)return at;
+            if(at.CompareTo(SelectableText.ContentStart)<0)return SelectableText.ContentStart;
+            return at.CompareTo(SelectableText.ContentEnd)>0 ? SelectableText.ContentEnd : at;
+        }
+        string PlainText(TextRange range)
+        {
+            if(!(SelectableText is Span))return range.Text;
+            // Inline notes are visual only. Copy and follow-up translations use the original sentence.
+            var result=new StringBuilder();
+            for(var p=range.Start;p!=null && p.CompareTo(range.End)<0;p=p.GetNextContextPosition(LogicalDirection.Forward))
+            {
+                var kind=p.GetPointerContext(LogicalDirection.Forward);
+                if(kind==TextPointerContext.Text)
+                {
+                    string run=p.GetTextInRun(LogicalDirection.Forward);
+                    result.Append(run,0,Math.Min(run.Length,p.GetOffsetToPosition(range.End)));
+                }
+                else if(kind==TextPointerContext.EmbeddedElement)
+                {
+                    var word=p.GetAdjacentElement(LogicalDirection.Forward) as PracticeWord;
+                    if(word!=null)result.Append(word.Spelling);
+                }
+            }
+            return result.ToString();
         }
         Reading Context(TextRange range)
         {
             var left=range.Start.GetPositionAtOffset(-SelectionCapture.MaxContext) ?? Text.ContentStart;
             var right=range.End.GetPositionAtOffset(SelectionCapture.MaxContext) ?? Text.ContentEnd;
-            return new Reading { Before=new TextRange(TextBoundary(left),range.Start).Text, Selection=range.Text,
-                After=new TextRange(range.End,TextBoundary(right)).Text };
+            return new Reading { Before=PlainText(new TextRange(TextBoundary(left),range.Start)), Selection=PlainText(range),
+                After=PlainText(new TextRange(range.End,TextBoundary(right))) };
         }
         TextRange Word(TextRange cell)
         {
             if(cell==null)return null;
+            // WPF normalizes a range around an inline UI element to adjacent run boundaries.
+            if(SelectableText is Span && cell.Text!=PlainText(cell))return cell;
             if(cell.Text=="'" || cell.Text=="’")
             {
                 // Entering a contraction directly over its apostrophe should hit the same word.
@@ -136,10 +170,28 @@ namespace Pisces
             }
             return at;
         }
+        internal Reading ActiveSelection()
+        {
+            if(!IsVisible || !available())return null;
+            var range=pinned ?? (shown!=null && IsMouseOver ? shown : null);
+            if(range==null || range.IsEmpty)return null;
+            var next=Context(range);
+            if(String.IsNullOrWhiteSpace(next.Selection))return null;
+            next.Anchor=System.Windows.Forms.Cursor.Position;
+            SentenceContext.Trim(next);
+            return next;
+        }
+        internal string SelectedText()
+        {
+            if(!IsVisible || !available())return null;
+            var range=pinned ?? (shown!=null && IsMouseOver ? shown : null);
+            return range==null || range.IsEmpty ? null : PlainText(range);
+        }
         void Show(TextRange range,bool immediate)
         {
             if(Same(range,shown))return;
             shown=range;
+            if(!selecting)Cursor=range!=null ? Cursors.Hand : null;
             var outgoing=current;current=previous;previous=outgoing;
             previous.Fade(false,immediate);current.Range=range;
             current.Fade(range!=null,immediate);
@@ -147,7 +199,7 @@ namespace Pisces
         void Hover(TextRange hit)
         {
             var target=Contains(pinned,hit) ? pinned : Contains(candidate,hit) ? candidate : Word(hit);
-            Cursor=target!=null ? Cursors.Hand : hit!=null ? Cursors.IBeam : null;
+            if(!selecting)Cursor=target!=null && Same(target,shown) ? Cursors.Hand : null;
             if(Same(candidate,target))return;
             CancelHover();
             Show(null,false);
@@ -247,7 +299,7 @@ namespace Pisces
         {
             var hit=Hit(point);
             var target=!selecting && Contains(clickTarget,hit) ? clickTarget : null;
-            if(selecting){candidate=pinned;since=Stopwatch.GetTimestamp();}
+            if(selecting){candidate=pinned;since=Stopwatch.GetTimestamp();Cursor=Contains(pinned,hit) ? Cursors.Hand : null;}
             ReleaseMouseCapture();
             if(target==null || !available())return;
             var next=Context(target);
@@ -277,7 +329,8 @@ namespace Pisces
         protected override void OnRender(DrawingContext dc)
         {
             base.OnRender(dc);
-            if(pinned==null || !Text.IsArrangeValid)return;
+            if(!Text.IsArrangeValid)return;
+            if(pinned==null)return;
             var pen=new Pen(Text.Foreground,1) { StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round };
             dc.PushOpacity(SystemParameters.HighContrast ? 1 : .48);
             EachLine(pinned,delegate(Rect box) {
@@ -319,13 +372,13 @@ namespace Pisces
                     Effect=glow;
                 }
             }
-            internal void Fade(bool visible,bool immediate)
+            internal void Fade(bool visible,bool immediate,bool dwelt=true)
             {
                 double from=Opacity,to=visible ? 1 : 0;
                 BeginAnimation(OpacityProperty,null);Opacity=to;
                 if(immediate || !SystemParameters.ClientAreaAnimation || from==to)return;
                 // Once dwell completes, make the first painted frame legible on busy glass.
-                if(visible)from=Math.Max(.55,from);
+                if(visible && dwelt)from=Math.Max(.55,from);
                 BeginAnimation(OpacityProperty,new DoubleAnimation(from,to,TimeSpan.FromMilliseconds(visible ? 85 : 110))
                     {EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});
             }

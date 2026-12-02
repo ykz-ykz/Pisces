@@ -13,11 +13,12 @@ namespace Pisces
         readonly string folder;
         public SpeechAudioCache(string folder) { this.folder=folder; }
 
-        public string ClipPath(string host,string voice,string text)
+        public string ClipPath(string host,string voice,string text,string model=BailianSpeech.Model,string ipa=null)
         {
             using(var sha=SHA256.Create())
             {
-                string identity=String.Join("\n",new[]{host,BailianSpeech.Model,voice,"pcm16-mono-"+PcmPlayback.SampleRate,text});
+                string identity=String.Join("\n",new[]{host,model,voice,"pcm16-mono-"+PcmPlayback.SampleRate,text});
+                if(ipa!=null)identity+="\nverified-ipa/1 "+ipa;
                 var hash=sha.ComputeHash(Encoding.UTF8.GetBytes(identity));
                 return Path.Combine(folder,BitConverter.ToString(hash).Replace("-","")+".pcm");
             }
@@ -30,7 +31,9 @@ namespace Pisces
                 if(!file.Exists)return null;
                 if(file.Length<2 || file.Length>MaxClip || (file.Length&1)!=0){file.Delete();return null;}
                 var bytes=File.ReadAllBytes(path);
-                File.SetLastWriteTimeUtc(path,DateTime.UtcNow);
+                try {File.SetLastWriteTimeUtc(path,DateTime.UtcNow);}
+                catch(IOException){}
+                catch(UnauthorizedAccessException){}
                 return bytes;
             }
             catch(IOException){return null;}
@@ -45,13 +48,19 @@ namespace Pisces
                 var dir=Directory.CreateDirectory(folder);
                 using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                     bytes.WriteTo(file);
-                File.Move(temp,path);
+                if(File.Exists(path))File.Replace(temp,path,null);
+                else File.Move(temp,path);
                 long size=0;
                 int count=0;
                 foreach(var file in dir.EnumerateFiles("*.pcm").OrderByDescending(f=>f.LastWriteTimeUtc))
                 {
                     size+=file.Length;
-                    if(++count>MaxFiles || size>Budget)file.Delete();
+                    if(++count>MaxFiles || size>Budget)
+                    {
+                        try {file.Delete();}
+                        catch(IOException){}
+                        catch(UnauthorizedAccessException){}
+                    }
                 }
             }
             catch(IOException){}

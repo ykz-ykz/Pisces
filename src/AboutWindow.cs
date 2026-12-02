@@ -31,6 +31,7 @@ namespace Pisces
         void OpenAbout(){OpenAbout(false);}
         void OpenAbout(bool license)
         {
+            EnsureWorkspace();
             if(quitting)return;
             if(!IsVisible)RequestOpen(false);
             if(about==null){

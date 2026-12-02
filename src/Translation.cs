@@ -82,6 +82,8 @@ namespace Pisces
         public ImageBlock[] blocks { get; set; }
         public string direction { get; set; }
         public string ipa { get; set; }
+        public string readingId { get; set; }
+        internal string[] WordReadings;
         public string readings { get; set; }
         public string Plain { get; private set; }
         internal string ModelId;
@@ -99,14 +101,21 @@ namespace Pisces
             else props["blocks"] = new { type = "array", items = new {
                 type = "object", properties = new { text = text, box = new { type = "array", items = new { type = "integer" } } },
                 required = new[] { "text", "box" } } };
-            var required=props.Keys.ToArray();
+            var required=props.Keys.ToList();
             if(askIpa)props["ipa"]=text;
+            if(source.ContextChoices!=null)
+            {
+                props["readingId"]=new {type="string",@enum=source.ContextChoices
+                    .Select((v,i)=>Pronunciation.ChoiceId(source.DictionarySourceWord,v,i)).Concat(new[]{"?"}).ToArray()};
+                required.Add("readingId");
+            }
             if(source.IncludeReadings)props["readings"]=text;
             return new { type = "object", properties = props, required = required };
         }
         public static string ChatFormat(Reading source,bool image,bool askIpa)
         {
             var extra=source.IncludeReadings ? ",\"readings\":\"word=/IPA/ …\"" : "";
+            if(source.ContextChoices!=null)extra+=",\"readingId\":\"…\"";
             return " JSON only: {\"direction\":\""+Directions(source)[0]+"\","+
                 (image ? "\"blocks\":[{\"text\":\"…\",\"box\":[0,0,100,100]}]" : "\"cells\":[\"…\"]")+
                 (askIpa ? ",\"ipa\":\"/…/\"" : "")+extra+"}. Allowed directions: "+String.Join(", ",Directions(source))+".";
@@ -142,8 +151,41 @@ namespace Pisces
             if(!Directions(source).Contains(result.direction))
                 result.direction=Regex.IsMatch(result.direction,@"^[a-z]{2,3}-"+Regex.Escape(source.FirstLanguage)+"$")
                     ? "other-"+source.FirstLanguage : InferDirection(source,result.Plain);
+            NormalizeDirection(source,result);
             result.ApplyPronunciation(source);
             return result;
+        }
+        static void NormalizeDirection(Reading source,Translation result)
+        {
+            if(source.Image!=null || source.Layout.Cells.Count!=1)return;
+            string original=source.Layout.Cells[0],first=source.FirstLanguage,second=source.SecondLanguage;
+            string from=LanguageRouting.Recognize(original,first,second);
+            string output=LanguageRouting.Recognize(result.Plain,first,second);
+            if(result.direction=="mixed")
+            {
+                if(from!=null && output!=null && from!=output)result.direction=from+"-"+output;
+                return;
+            }
+            if(result.direction=="other-"+first && output==first)
+            {
+                if(second=="en")
+                {
+                    string term=LanguageRouting.DictionaryTerm(original,"en");
+                    if(term!=null && (Morphology.English.Entry(term.ToLowerInvariant())!=null ||
+                        (Pronunciation.Lookup(term)!=null && EnglishContext(source))))
+                        result.direction="en-"+first;
+                }
+                else if(from==second && LanguageRouting.HasDistinctScript(second))
+                    result.direction=second+"-"+first;
+            }
+        }
+        static bool EnglishContext(Reading source)
+        {
+            string ctx=(source.Before??"")+" "+(source.After??"");
+            int hits=0;
+            foreach(Match m in Regex.Matches(ctx,@"\b[A-Za-z]{2,}\b"))
+                if(Morphology.English.Entry(m.Value.ToLowerInvariant())!=null && ++hits>=2)return true;
+            return false;
         }
         static void CheckCell(Reading source,string original,string value,string direction)
         {
@@ -186,15 +228,37 @@ namespace Pisces
                 string known=source.SecondLanguage!="en" ? null : output ? Pronunciation.Lookup(study) : source.SourcePronunciation ?? Pronunciation.Lookup(study);
                 if (known != null)
                 {
-                    string[] variants = known.Split(new [] { ", " }, StringSplitOptions.RemoveEmptyEntries);
+                    WordReadings=Pronunciation.SplitVariants(known);
+                    if(WordReadings==null){ipa=known;return;}
+                    if(!output)
+                    {
+                        ipa=known;
+                        string id=source.ResolvedReadingId ?? (source.ContextChoices==null ? null : readingId);
+                        if(id!=null)
+                            for(int i=0;i<WordReadings.Length;i++)
+                                if(String.Equals(id,Pronunciation.ChoiceId(source.DictionarySourceWord,WordReadings[i],i),StringComparison.OrdinalIgnoreCase))
+                                {ipa=WordReadings[i];break;}
+                        return;
+                    }
+                    var variants=WordReadings;
                     string wanted=Pronunciation.Key(ipa);
                     string preferred=variants.FirstOrDefault(v=>Pronunciation.Key(v)==wanted);
                     if(preferred==null && !wanted.Contains("ˈ"))
                         preferred=variants.FirstOrDefault(v=>Pronunciation.Key(v).Replace("ˈ","")==wanted);
-                    ipa=preferred ?? (variants.Length>1 && Regex.IsMatch(ipa??"", @"^/[^/,\s]+/$") ? ipa : known);
+                    if(preferred==null)preferred=variants.FirstOrDefault(v=>KeyForDisplay(v)==KeyForDisplay(ipa));
+                    ipa=preferred ?? known;
                 }
             }
             else ipa = null;
+        }
+        static string KeyForDisplay(string value)
+        {
+            return Pronunciation.Key(Pronunciation.EnglishDisplay(value)).Replace("ˈ","");
+        }
+        internal string[] DictionaryReadings()
+        {
+            if(WordReadings==null)return null;
+            return WordReadings.OrderByDescending(v=>v==ipa).ToArray();
         }
     }
 }

@@ -1,9 +1,6 @@
 using System;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Threading;
 
@@ -16,53 +13,45 @@ namespace Pisces
         readonly Action<Rectangle,int,int,LiquidLens,bool> present;
         readonly IntPtr exclude;
         readonly bool animate;
-        readonly GlassCaptureThread captureThread;
+        GlassCaptureThread captureThread;
         readonly Action printReady;
         readonly WeakReference<Action> printObserver;
         int wakeQueued;
         volatile bool disposed;
-        bool available,busy,pending,pendingSnapshot,active,parkSampler,tracking,resizing;
-        int displayVersion,samplerVersion,lensWidth,lensHeight,unchangedCaptures;
+        bool available,busy,pending,pendingSnapshot,active,tracking,resizing;
+        int displayVersion,windowVersion,lensWidth,lensHeight,unchangedCaptures;
         Rectangle latestBounds, captureArea, tileBounds, lastCrop,previousTravelBounds;
         Size latestSize;
         int[] tile,spare,previousTravel;
         long lastStart,retryAfter,lastSourceChange;
         Rectangle failedArea;
         bool freshTile;
-        BackdropSampler sampler,travelSampler;
-        long retryTravelAt;
         LiquidLens lens;
         public GlassRenderer(IntPtr exclude,bool animate,Action ready,Action<Rectangle,int,int,LiquidLens,bool> present)
         {
             this.exclude=exclude;this.animate=animate;this.ready=ready;this.present=present;
             printReady=OnWindowPrinted;
             printObserver=new WeakReference<Action>(printReady);
-            captureThread=GlassCaptureThread.Acquire();
             ui.BeginInvoke(new Action(delegate {
                 if(disposed)return;
                 available=true;this.ready();
             }));
         }
-        public void Request(Rectangle bounds,int width,int height,Rectangle preferred,bool uncovered=false,bool park=false,bool moving=false,bool sizeChanging=false)
+        public void Request(Rectangle bounds,int width,int height,Rectangle preferred,bool moving=false,bool sizeChanging=false)
         {
             if(disposed || width<1 || height<1)return;
+            if(captureThread==null)captureThread=GlassCaptureThread.Acquire();
             latestBounds=bounds;latestSize=new Size(width,height);
             tracking=moving;
             if(!moving)previousTravel=null;
             resizing=sizeChanging;
             captureArea=preferred.Contains(bounds) && (long)preferred.Width*preferred.Height<=16777216 ? preferred : bounds;
             active=true;
-            if(uncovered && tile==null)
-            {
-                tile=ReadDesktop(bounds);
-                if(tile!=null){tileBounds=bounds;freshTile=true;}
-            }
-            Poll(park);
+            Poll();
         }
-        public void Poll(bool park)
+        public void Poll()
         {
             if(disposed || !active)return;
-            parkSampler=park;
             DrawCrop();
             Schedule();
         }
@@ -72,23 +61,6 @@ namespace Pisces
             int from=(region.Y-src.Y)*src.Width+region.X-src.X,to=(region.Y-dst.Y)*dst.Width+region.X-dst.X;
             for(int y=0;y<region.Height;y++,from+=src.Width,to+=dst.Width)
                 Array.Copy(source,from,target,to,region.Width);
-        }
-        static int[] ReadDesktop(Rectangle bounds)
-        {
-            if(bounds.Width<1 || bounds.Height<1 || (long)bounds.Width*bounds.Height>16777216)return null;
-            int count=bounds.Width*bounds.Height;
-            var pixels=new int[count];
-            var pin=GCHandle.Alloc(pixels,GCHandleType.Pinned);
-            try
-            {
-                using(var bitmap=new Bitmap(bounds.Width,bounds.Height,bounds.Width*4,PixelFormat.Format32bppRgb,pin.AddrOfPinnedObject()))
-                using(var graphics=Graphics.FromImage(bitmap))
-                    graphics.CopyFromScreen(bounds.Location,Point.Empty,bounds.Size);
-                return pixels;
-            }
-            catch(Win32Exception){return null;}
-            catch(ExternalException){return null;}
-            finally {pin.Free();}
         }
         void DrawCrop(bool identicalInput=false)
         {
@@ -155,8 +127,6 @@ namespace Pisces
             long now=Stopwatch.GetTimestamp();
             Rectangle capture=captureArea,viewport=latestBounds;
             bool retained=tracking && Covers(capture);
-            bool movingAtSubmit=tracking;
-            bool prefetch=tracking && !retained && capture!=viewport;
             if(retained)
             {
                 // Only the pixels immediately under the lens need live updates.
@@ -187,53 +157,25 @@ namespace Pisces
             if(!cachedOnly)lastStart=now;
             int version=displayVersion;
             var buffer=spare;spare=null;
-            bool park=parkSampler || quietDrag || quietSource;
             var previous=freshTile || lastCrop!=viewport ? null : tile;
             var previousBounds=tileBounds;
             // During resize the viewport can change while this read is in flight.
             // Comparing the retained transition tile also covers the next layout frame.
             var compareBounds=resizing && previousBounds==capture ? capture : viewport;
-            Action<Rectangle,int[]> sample=delegate(Rectangle sharedArea,int[] sharedPixels) {
+            var worker=captureThread;
+            worker.Worker.BeginInvoke(new Action(delegate {
                 if(disposed)return;
-                if(!cachedOnly && (sampler==null || samplerVersion!=version))
-                {
-                    ReleaseTravelSampler();
-                    if(sampler!=null){sampler.Dispose();captureThread.Windows.Reset();}
-                    sampler=new BackdropSampler(exclude);samplerVersion=version;
-                }
-                var current=samplerVersion==version ? sampler : null;
-                // Keep separate native sizes for occasional lookahead and live patches.
-                // Alternating both sizes on one Magnifier makes Windows reallocate its surface.
-                if(!movingAtSubmit)ReleaseTravelSampler();
-                int[] pixels=null;
+                if(windowVersion!=version){worker.Windows.Reset();windowVersion=version;}
+                var exclusions=BackdropSampler.Exclusions;
                 var published=capture;
-                if(prefetch && !cachedOnly && current!=null && current.CanShareIdle && Stopwatch.GetTimestamp()>=retryTravelAt)
+                var target=CaptureBuffer(buffer,capture);
+                bool captured=worker.Windows.Read(capture,exclusions,exclude,target,printObserver,cachedOnly);
+                if(!captured && capture!=viewport)
                 {
-                    if(travelSampler==null)travelSampler=new BackdropSampler(exclude);
-                    if(travelSampler.Available)
-                    {
-                        current.Suspend();
-                        buffer=CaptureBuffer(buffer,capture);
-                        if(travelSampler.TryReadParked(capture,buffer))pixels=buffer;
-                        else retryTravelAt=Stopwatch.GetTimestamp()+Stopwatch.Frequency;
-                    }
+                    published=viewport;
+                    captured=worker.Windows.Read(viewport,exclusions,exclude,target,printObserver,cachedOnly);
                 }
-                if(sharedPixels!=null)
-                {
-                    pixels=CaptureBuffer(buffer,capture);
-                    CopyRegion(sharedPixels,sharedArea,pixels,capture,capture);
-                }
-                else if(current!=null && pixels==null)
-                {
-                    pixels=current.Read(capture,buffer,captureThread.Windows,printObserver,cachedOnly);
-                    if(pixels==null && capture!=viewport)
-                    {
-                        published=viewport;
-                        pixels=current.Read(published,buffer,captureThread.Windows,printObserver,cachedOnly);
-                    }
-                    if(pixels!=null)pixels=current.DetachPixels();
-                }
-                if(!cachedOnly && current!=null && (park || pixels==null))current.Suspend();
+                var pixels=captured && ReferenceEquals(exclusions,BackdropSampler.Exclusions) ? target : null;
                 bool identical=pixels!=null && previous!=null && SameCrop(previous,previousBounds,pixels,published,compareBounds);
                 ui.BeginInvoke(DispatcherPriority.Render,new Action(delegate {
                     if(disposed)return;
@@ -275,8 +217,11 @@ namespace Pisces
                                 if(!tracking)DrawCrop(unchanged);
                             }
                         }
-                        else if(!cachedOnly)
-                            present(latestBounds,latestSize.Width,latestSize.Height,null,false);
+                        else
+                        {
+                            spare=target;
+                            if(!cachedOnly)present(latestBounds,latestSize.Width,latestSize.Height,null,false);
+                        }
                     }
                     busy=false;
                     if(pending){pending=false;Schedule();}
@@ -287,14 +232,7 @@ namespace Pisces
                         if(!busy)Schedule(true);
                     }
                 }));
-            };
-            if(!cachedOnly && park && !tracking && !resizing && previous!=null && captureThread.HasPeers)
-                captureThread.Idle.Enqueue(capture,delegate {
-                    return !disposed && Volatile.Read(ref displayVersion)==version && samplerVersion==version &&
-                        sampler!=null && sampler.CanShareIdle ? sampler : null;
-                },sample);
-            else
-                captureThread.Worker.BeginInvoke(new Action(delegate {sample(Rectangle.Empty,null);}));
+            }));
         }
         static int[] CaptureBuffer(int[] buffer,Rectangle area)
         {
@@ -302,15 +240,9 @@ namespace Pisces
             return buffer!=null && buffer.Length>=count && buffer.Length<=Math.Max(32768,count*3)
                 ? buffer : new int[(count+4095)&~4095];
         }
-        void ReleaseTravelSampler()
-        {
-            // Both native handles are owned exclusively by the capture dispatcher.
-            if(travelSampler!=null){travelSampler.Dispose();travelSampler=null;}
-            retryTravelAt=0;
-        }
         public void DisplayChanged()
         {
-            displayVersion++;active=pending=pendingSnapshot=false;
+            Interlocked.Increment(ref displayVersion);active=pending=pendingSnapshot=false;
             unchangedCaptures=0;
             tileBounds=lastCrop=failedArea=Rectangle.Empty;tile=spare=previousTravel=null;
         }
@@ -322,17 +254,13 @@ namespace Pisces
         {
             DisplayChanged();
             DiscardMaterial();
-            captureThread.Worker.BeginInvoke(new Action(delegate {ReleaseTravelSampler();if(sampler!=null)sampler.Suspend();}));
+            if(captureThread!=null){captureThread.Release();captureThread=null;}
         }
         public void Dispose()
         {
             if(disposed)return;
             disposed=true;
-            tile=spare=previousTravel=null;lens=null;
-            captureThread.Release(delegate {
-                ReleaseTravelSampler();
-                if(sampler!=null){sampler.Dispose();sampler=null;}
-            });
+            Pause();
         }
     }
 }

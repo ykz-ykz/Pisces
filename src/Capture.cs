@@ -27,6 +27,20 @@ namespace Pisces
         [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point point, uint flags);
+        [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
+        internal static float MonitorScale(Rectangle bounds, float fallback)
+        {
+            try
+            {
+                var monitor = MonitorFromPoint(new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2), 2);
+                uint x, y;
+                if (monitor != IntPtr.Zero && GetDpiForMonitor(monitor, 0, out x, out y) == 0 && x > 0) return x / 96f;
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return fallback;
+        }
     }
 
     internal static class SelectionCapture
@@ -353,7 +367,7 @@ namespace Pisces
                 return;
             }
             box=DragArea(e.Location);
-            if (box.Width < 5 || box.Height < 5) { Invalidate(); return; }
+            if (box.Width < 5 || box.Height < 5) { box=Rectangle.Empty; crossedThreshold=false; Invalidate(); return; }
             SelectedScreen=screen;
             SelectedArea=new Rectangle(box.X+virtualBounds.X-SelectedScreen.X,box.Y+virtualBounds.Y-SelectedScreen.Y,box.Width,box.Height);
             DialogResult=DialogResult.OK;
@@ -364,16 +378,18 @@ namespace Pisces
             g.DrawImageUnscaled(desktop, 0, 0);
             using (var shade = new SolidBrush(Color.FromArgb(95, 26, 21, 38))) g.FillRectangle(shade, ClientRectangle);
             g.SmoothingMode=SmoothingMode.AntiAlias;
-            float scale=g.DpiX/96f;
+            float fallback=g.DpiX/96f;
             if (!box.IsEmpty)
             {
+                var screen=MonitorAt(origin);
+                float scale=screen.IsEmpty ? fallback : Native.MonitorScale(screen,fallback);
                 g.DrawImage(desktop, box, box, GraphicsUnit.Pixel);
                 ScreenChrome.Frame(g,box,scale,true);
             }
             if(!crossedThreshold)foreach(var screen in monitors)
             {
                 var local=screen;local.Offset(-virtualBounds.X,-virtualBounds.Y);
-                ScreenChrome.PickerGuide(g,local,scale);
+                ScreenChrome.PickerGuide(g,local,Native.MonitorScale(screen,fallback));
             }
         }
         protected override void OnShown(EventArgs e)

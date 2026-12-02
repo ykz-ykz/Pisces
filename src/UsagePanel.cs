@@ -19,7 +19,7 @@ namespace Pisces
         DateTime usageHour;
         readonly DispatcherTimer usageClock=new DispatcherTimer {Interval=TimeSpan.FromSeconds(20)};
         readonly DispatcherTimer usageChanges=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(120)};
-        bool UsageOpen {get{return Part<Grid>("UsagePanel").Visibility==Visibility.Visible;}}
+        bool UsageOpen {get{return view!=null && Part<Grid>("UsagePanel").Visibility==Visibility.Visible;}}
         bool UsageDetailsOpen {get{return Part<Grid>("UsageDrilldown").Visibility==Visibility.Visible;}}
 
         void WireUsage()

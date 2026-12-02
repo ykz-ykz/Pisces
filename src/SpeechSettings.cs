@@ -13,7 +13,10 @@ namespace Pisces
             Part<ComboBox>("SpeechSource").SelectionChanged+=delegate {
                 Part<StackPanel>("SpeechCloudFields").Visibility=Part<ComboBox>("SpeechSource").SelectedIndex==1
                     ? Visibility.Visible : Visibility.Collapsed;
+                UpdateWordSpeechSettings();
             };
+            Part<ComboBox>("SpeechRegion").SelectionChanged+=delegate {UpdateWordSpeechSettings();};
+            Part<ComboBox>("WordSpeechPicker").SelectionChanged+=delegate {UpdateWordSpeechSettings();};
             Part<PasswordBox>("SpeechSecret").PasswordChanged+=delegate { Part<TextBlock>("SpeechKeyHint").Text=""; };
             Click("ReuseSpeechKey",ChooseSpeechKey);
             var sources=Part<ComboBox>("SpeechKeyProfiles");
@@ -34,6 +37,28 @@ namespace Pisces
             region.Items.Add(new ComboBoxItem {Content="北京",Tag=BailianSpeech.Beijing});
             region.Items.Add(new ComboBoxItem {Content="新加坡",Tag=BailianSpeech.Singapore});
             SelectSpeechHost(preferences.SpeechHost);
+            Part<ComboBox>("EnglishSpeechVoice").SelectedIndex=preferences.EnglishSpeechVoice=="loongandy_v3" ? 1 : 0;
+            Part<ComboBox>("WordSpeechPicker").SelectedIndex=(int)preferences.WordSpeech;
+            UpdateWordSpeechSettings();
+        }
+
+        void UpdateWordSpeechSettings()
+        {
+            bool cloud=Part<ComboBox>("SpeechSource").SelectedIndex==1;
+            bool singapore=BailianSpeech.InSingapore(Part<ComboBox>("SpeechRegion").SelectedValue as string);
+            var voices=Part<ComboBox>("EnglishSpeechVoice");
+            ((ComboBoxItem)voices.Items[0]).Content=singapore ? "地域默认 · Andy 美式男声" : "地域默认 · Abby 美式女声";
+            voices.IsEnabled=!singapore;
+            Part<TextBlock>("VoiceRateHint").Text="CosyVoice v3 Flash · 按输入字符计费";
+            var picker=Part<ComboBox>("WordSpeechPicker");
+            var local=(ComboBoxItem)picker.Items[(int)WordSpeechMode.OfflineReading];
+            local.Visibility=cloud && !singapore || picker.SelectedItem==local ? Visibility.Visible : Visibility.Collapsed;
+            string hint;
+            if(picker.SelectedIndex==(int)WordSpeechMode.VoiceDefault)hint="朗读单词时，由当前音色根据拼写选择读音。";
+            else if(cloud && !singapore && picker.SelectedIndex!=(int)WordSpeechMode.OfflineReading)
+                hint="浮窗选定单词读音时，优先使用百炼 Beth（按字符计费）。服务不可用或音素不匹配时用 Windows 英语语音。";
+            else hint="浮窗选定一个读音时，使用 Windows 英语语音按音标朗读，离线免费。";
+            Part<TextBlock>("WordSpeechHint").Text=hint;
         }
 
         void SelectSpeechHost(string hostName)

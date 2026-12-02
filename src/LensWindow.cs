@@ -22,13 +22,13 @@ namespace Pisces
     {
         enum CaptureKind { Selection, Screenshot, ClipboardText }
         internal const string Caption = "Pisces";
-        readonly Grid view;
-        readonly Forms.NotifyIcon tray;
-        readonly System.Drawing.Icon icon;
+        Grid view;
         readonly Dictionary<string,int> registered = new Dictionary<string,int>();
-        readonly StackPanel paper;
-        readonly TextBox question;
-        readonly TextBlock status;
+        StackPanel paper;
+        TextBox question;
+        TextBlock status;
+        string startupNotice;
+        double parkedScroll;
         Reading reading;
         BitmapImage screenshot;
         readonly Dictionary<Reading,CancellationTokenSource> requests = new Dictionary<Reading,CancellationTokenSource>();
@@ -48,31 +48,55 @@ namespace Pisces
 
         T Part<T>(string name) where T : FrameworkElement { return (T)view.FindName(name); }
         void Click(string name, Action action) { Part<Button>(name).Click += delegate { action(); }; }
-        public LensWindow()
+        public LensWindow(System.Drawing.Icon icon)
         {
             Title = Caption;
             var workArea=SystemParameters.WorkArea;
             MinWidth=Math.Min(410,workArea.Width); MinHeight=Math.Min(355,workArea.Height);
             Width=Math.Min(852,workArea.Width); Height=Math.Min(630,workArea.Height);
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            try { preferences = Preferences.Decode(Credentials.Load()); }
+            catch { startupNotice="无法读取账户设置，请打开设置重新配置。"; }
+            speech.Configure(preferences);
+            Icon = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+        }
+        internal void TrayCommand(Resident.Command command)
+        {
+            switch(command){
+                case Resident.Command.Open:RequestOpen(false);break;
+                case Resident.Command.Recent:EnsureWorkspace();OpenRecent();break;
+                case Resident.Command.Usage:EnsureWorkspace();OpenUsageHistory();break;
+                case Resident.Command.Snip:CaptureFromTray(true,IntPtr.Zero,Forms.Cursor.Position);break;
+                case Resident.Command.Clipboard:CaptureClipboardFromTray();break;
+                case Resident.Command.About:OpenAbout();break;
+                case Resident.Command.Exit:quitting=true;Close();break;
+            }
+        }
+        internal async void CaptureFromTray(bool snip,IntPtr foreground,System.Drawing.Point point)
+        {
+            await CaptureSource(snip?CaptureKind.Screenshot:CaptureKind.Selection,foreground,point);
+        }
+        async void CaptureClipboardFromTray()
+        {
+            await CaptureSource(CaptureKind.ClipboardText);
+        }
+        void EnsureWorkspace()
+        {
+            if(view!=null)
+            {
+                if(Content==null){
+                    Content=view;
+                    Render();
+                    Part<ScrollViewer>("Scroll").ScrollToVerticalOffset(parkedScroll);
+                }
+                return;
+            }
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Pisces.Reader.xaml"))
                 view = (Grid)XamlReader.Load(stream);
-            Content = view;
-            paper = Part<StackPanel>("Paper");
-            question = Part<TextBox>("Question");
-            status = Part<TextBlock>("Status");
-            icon = System.Drawing.Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath);
-            Icon = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            tray = new Forms.NotifyIcon { Icon = icon, Text = Caption, Visible = true, ContextMenuStrip = new Forms.ContextMenuStrip() };
-            tray.ContextMenuStrip.Items.Add("打开 Pisces", null, delegate { RequestOpen(false); });
-            tray.ContextMenuStrip.Items.Add("最近翻译",null,delegate { OpenRecent(); });
-            tray.ContextMenuStrip.Items.Add("Token 用量记录", null, delegate { OpenUsageHistory(); });
-            tray.ContextMenuStrip.Items.Add("截图翻译", null, async delegate { await CaptureSource(CaptureKind.Screenshot); });
-            tray.ContextMenuStrip.Items.Add("翻译已复制的文字", null, async delegate { await CaptureSource(CaptureKind.ClipboardText); });
-            tray.ContextMenuStrip.Items.Add("关于与致谢",null,delegate {OpenAbout();});
-            tray.ContextMenuStrip.Items.Add("退出", null, delegate { quitting = true; Close(); });
-            tray.DoubleClick += delegate { RequestOpen(false); };
-
+            Content=view;
+            paper=Part<StackPanel>("Paper");
+            question=Part<TextBox>("Question");
+            status=Part<TextBlock>("Status");
             WireWorkspace();
             WireUpdates();
             var brand=Part<StackPanel>("Brand");
@@ -94,7 +118,7 @@ namespace Pisces
                 if(RecentOpen && !updatingRecent)LoadRecent();
             };
             Click("Save", SaveSettings);
-            Click("Cancel", CloseSettings);
+            Click("Cancel",delegate {if(!CancelServiceAddition())CloseSettings();});
             Click("Copy", CopyTranslation);
             speech.Changed+=UpdateSpeechButton;
             Click("ReadAloud",async delegate {
@@ -108,10 +132,7 @@ namespace Pisces
             WireApiSettings();
             WireLanguagePickers();
             WireSpeechSettings();
-            foreach (var fieldName in new[]{"SelectShortcut","SnipShortcut"})
-                Part<TextBox>(fieldName).GotKeyboardFocus += delegate(object sender, KeyboardFocusChangedEventArgs e) {
-                    ((TextBox)sender).SelectAll();
-                };
+            WireShortcutRecorder();
             question.TextChanged += delegate { UpdateControls(); };
             question.KeyDown += async delegate(object sender, KeyEventArgs e) {
                 if (e.Key == Key.Enter) { e.Handled = true; await Send(); }
@@ -127,35 +148,21 @@ namespace Pisces
                 }
                 if (!editing) return;
                 if (composing || e.Key==Key.ImeProcessed || Part<System.Windows.Controls.Primitives.Popup>("ModelPopup").IsOpen ||
-                    Part<ComboBox>("ProviderPreset").IsDropDownOpen || Part<ComboBox>("SpeechKeyProfiles").IsDropDownOpen ||
+                    Part<ComboBox>("SpeechKeyProfiles").IsDropDownOpen ||
                     Part<ComboBox>("ProfilePicker").IsDropDownOpen || Part<ComboBox>("FirstLanguagePicker").IsDropDownOpen ||
                     Part<ComboBox>("SecondLanguagePicker").IsDropDownOpen || Part<ComboBox>("SpeechSource").IsDropDownOpen ||
-                    Part<ComboBox>("SpeechRegion").IsDropDownOpen || Part<ComboBox>("ThinkingPicker").IsDropDownOpen) return;
-                var field = ShortcutField();
-                var pressed = e.Key == Key.System ? e.SystemKey : e.Key;
+                    Part<ComboBox>("SpeechRegion").IsDropDownOpen || Part<ComboBox>("ThinkingPicker").IsDropDownOpen || Part<ComboBox>("AutoMorphPicker").IsDropDownOpen || Part<ComboBox>("ExampleCountPicker").IsDropDownOpen) return;
                 var mods = Keyboard.Modifiers;
-                if (field != null && !Shortcut.IsModifier(pressed) &&
-                    ((mods & ~ModifierKeys.Shift)!=0 || (pressed>=Key.F1 && pressed<=Key.F24)))
-                {
-                    var gesture = ((mods & ModifierKeys.Control)!=0 ? "Ctrl+" : "") +
-                        ((mods & ModifierKeys.Alt)!=0 ? "Alt+" : "") + ((mods & ModifierKeys.Shift)!=0 ? "Shift+" : "") +
-                        ((mods & ModifierKeys.Windows)!=0 ? "Win+" : "") + new KeyConverter().ConvertToInvariantString(pressed);
-                    field.Text = gesture;
-                    field.SelectAll();
-                    e.Handled = true;
-                }
-                else if (mods==ModifierKeys.None && e.Key == Key.Escape) {
-                    if(Part<StackPanel>("AddProviderPanel").IsVisible)HideProviderPicker();
-                    else {SuspendSettings();Part<Button>("Config").Focus();}
+                if (mods==ModifierKeys.None && e.Key == Key.Escape) {
+                    if(!CancelServiceAddition()){SuspendSettings();Part<Button>("Config").Focus();}
                     e.Handled = true;
                 }
                 else if (mods==ModifierKeys.Control && e.Key == Key.S) { SaveSettings(); e.Handled = true; }
             };
-            try { preferences = Preferences.Decode(Credentials.Load()); status.Text = ApiHint(); }
-            catch { status.Text = "无法读取账户设置，请打开设置重新配置。"; }
-            speech.Configure(preferences);
+            status.Text=startupNotice ?? ApiHint();
             UpdateHints();
             UpdateControls();
+            if(reading!=null)PresentReading();
         }
 
         protected override void OnSourceInitialized(EventArgs e)
@@ -165,7 +172,10 @@ namespace Pisces
             host.AddHook(WindowMessage);
             AttachAboutMenu(host.Handle);
             foreach(var name in new[]{preferences.SelectKey, preferences.SnipKey})
-                if (!Reserve(name)) status.Text = name + " 已被占用，可在设置中更换。";
+                if (!Reserve(name)) {
+                    startupNotice=name+" 已被占用，可在设置中更换。";
+                    if(status!=null)status.Text=startupNotice;
+                }
         }
         bool Reserve(string name)
         {
@@ -185,11 +195,6 @@ namespace Pisces
                 registered.Remove(name);
             }
         }
-        TextBox ShortcutField()
-        {
-            var field = Keyboard.FocusedElement as TextBox;
-            return field != null && (field.Name=="SelectShortcut" || field.Name=="SnipShortcut") ? field : null;
-        }
         void UpdateHints()
         {
             var api=preferences.Active;
@@ -197,7 +202,12 @@ namespace Pisces
             Part<TextBlock>("HomeLanguages").Text=first;
             Part<TextBlock>("ReverseLabel").Text=first+"原文译入";
             Part<TextBlock>("HomeReverse").Text=TranslationLanguage.Label(preferences.SecondLanguage);
-            Part<TextBlock>("HomeModelId").Text=api==null || String.IsNullOrWhiteSpace(api.Model)?"尚未配置":api.Model;
+            Part<TextBlock>("HomeModelId").Text=api==null || String.IsNullOrWhiteSpace(api.Model)?"尚未配置模型":api.Model;
+            var modelButton=Part<Button>("HomeModel");
+            string modelAction=api==null?"添加服务":"更改当前翻译模型";
+            Part<TextBlock>("HomeModelAction").Text=api==null?"添加服务":"更改";
+            modelButton.ToolTip=modelAction;
+            System.Windows.Automation.AutomationProperties.SetName(modelButton,modelAction);
             Part<Button>("Config").ToolTip=api==null?"设置 · 暂无 API":"设置 · "+api.Name+" / "+api.Model;
             Part<TextBlock>("SelectHint").Text = preferences.SelectKey;
             Part<TextBlock>("SnipHint").Text = preferences.SnipKey;
@@ -233,11 +243,7 @@ namespace Pisces
                 handled = true;
                 var name = registered.FirstOrDefault(pair => pair.Value==wParam.ToInt32()).Key;
                 if (name==null) return IntPtr.Zero;
-                if (editing)
-                {
-                    var field = ShortcutField();
-                    if(field!=null && IsActive){field.Text=name;field.SelectAll();return IntPtr.Zero;}
-                }
+                if(shortcutCapture!=null && IsActive)return IntPtr.Zero;
                 var kind=name==preferences.SnipKey ? CaptureKind.Screenshot : CaptureKind.Selection;
                 var window=Native.GetForegroundWindow();
                 var point=Forms.Cursor.Position;
@@ -248,6 +254,7 @@ namespace Pisces
         void Reveal(bool nearCursor)
         {
             if (quitting) return;
+            EnsureWorkspace();
             Show();
             WindowState = WindowState.Normal;
             if (nearCursor)
@@ -265,6 +272,7 @@ namespace Pisces
         internal void RequestOpen(bool settings)
         {
             if (quitting) return;
+            EnsureWorkspace();
             if (capturing)
             {
                 openAfterCapture = true;
@@ -277,6 +285,7 @@ namespace Pisces
         }
         void ShowHome()
         {
+            EnsureWorkspace();
             CloseRecent();
             CloseUsageHistory();
             Part<Grid>("Home").Visibility = Visibility.Visible;
@@ -316,7 +325,7 @@ namespace Pisces
                 RecentStore.Local.Save(RecentTranslation.Text(familyWord==null?"本地复用":"词族翻译",next,source.Result));
             if(showPopup)
             {
-                if(!keepSource && next.Image==null && !editing && !UsageOpen && !RecentOpen)Hide();
+                if(IsVisible && !keepSource && next.Image==null && !editing && !UsageOpen && !RecentOpen)Hide();
                 ShowBubble(source,point,parent,familyWord!=null);
             }
             if(next.Image!=null){CloseUsageHistory();Reveal(true);}
@@ -325,6 +334,7 @@ namespace Pisces
         void ShowBubble(Reading source,System.Drawing.Point point,TranslationBubble parent,bool openDictionary=false)
         {
             var popup=new TranslationBubble(point,delegate {
+                EnsureWorkspace();
                 SuspendSettings();CloseRecent();CloseUsageHistory();ReplaceReading(source);ShowReader();Reveal(false);
             },CopyText,LoadEntry,speech);
             popup.Regenerate=()=>SendFor(source,null,true);
@@ -334,6 +344,9 @@ namespace Pisces
                 if(profile==null || !profile.HasCredentials())throw new InvalidOperationException(ApiHint());
                 return GeneratedMorphology.Generate(word,profile,token);
             };
+            popup.GenerateExample=(word,pos,meaning,count,token)=>LoadExamples(source,word,pos,meaning,count,token);
+            popup.AutoMorph=preferences.AutoMorph;
+            popup.ExampleCount=preferences.ExampleCount;
             popup.OpenDictionaryOnDisplay=openDictionary;
             popup.SetShowTokenUsage(preferences.ShowTokenUsage);
             popup.AtlasRequested+=(word,gloss,index,generated)=>{
@@ -389,6 +402,22 @@ namespace Pisces
             source.Entry=entry;
             return entry;
         }
+        async Task<SenseExamples> LoadExamples(Reading source,string word,string pos,string meaning,int count,CancellationToken token)
+        {
+            var profile=preferences.Active;
+            if(profile==null) throw new InvalidOperationException(ApiHint());
+            string model=profile.Route;
+            string key=(pos??"").ToLowerInvariant()+"\t"+meaning+"\t"+count;
+            SenseExamples cached;
+            if(source.SenseExamples!=null && source.SenseExamples.TryGetValue(key,out cached) && cached.Model==model)
+                return cached;
+            if(!profile.HasCredentials()) throw new InvalidOperationException("请先在设置中填写 API Key。");
+            var result=await Gemini.Examples(source,word,pos,meaning,count,profile,token);
+            token.ThrowIfCancellationRequested();
+            if(source.SenseExamples==null)source.SenseExamples=new Dictionary<string,SenseExamples>();
+            source.SenseExamples[key]=result;
+            return result;
+        }
         async Task<Gemini.Answer> TranslateScreen(ImageBlock[] blocks,string activity,CancellationToken token)
         {
             var profile=preferences.Active;
@@ -402,6 +431,20 @@ namespace Pisces
             bool image=kind==CaptureKind.Screenshot;
             if(kind==CaptureKind.Selection && !capturing && !quitting){
                 IntPtr foreground=Native.GetForegroundWindow();
+                var cursorPoint=hotkeyPoint ?? Forms.Cursor.Position;
+                var visibleBubbles=bubbleOrder.Where(b=>b.IsVisible && !b.ClosingNow).ToArray();
+                var activeBubble=visibleBubbles.FirstOrDefault(b=>b.OpenedAt(cursorPoint) && b.ActiveWordSelection()!=null)
+                    ?? visibleBubbles.FirstOrDefault(b=>new WindowInteropHelper(b).Handle==foreground && b.ActiveWordSelection()!=null);
+                if(activeBubble!=null)
+                {
+                    var bubbleWord=activeBubble.ActiveWordSelection();
+                    if(bubbleWord!=null)
+                    {
+                        var bounds=activeBubble.ScreenBounds;
+                        await StartTranslation(bubbleWord,new System.Drawing.Point(bounds.Left+bounds.Width/2,bounds.Top+bounds.Height/2),activeBubble,true);
+                        return;
+                    }
+                }
                 var local=host!=null && host.Handle==foreground ? (Window)this :
                     about!=null && new WindowInteropHelper(about).Handle==foreground?(Window)about:
                     updateWindow!=null && new WindowInteropHelper(updateWindow).Handle==foreground?updateWindow:null;
@@ -410,28 +453,32 @@ namespace Pisces
                     try {selected=WorkspaceSelection.Read(local,foreground,hotkeyPoint??Forms.Cursor.Position,preferences.ExpandWords);}
                     catch(ArgumentException ex){WorkspaceSelection.Notice(local,ex.Message);return;}
                     if(selected!=null)await StartTranslation(selected,selected.Anchor.Value,null,true,keepSource:true);
-                    else if(local==this && !editing && !UsageOpen && !RecentOpen)ShowHome();
+                    else if(local==this && !UsageOpen && !RecentOpen && !(Keyboard.FocusedElement is PasswordBox))
+                    {
+                        SuspendSettings();ShowHome();
+                    }
                     return;
                 }
             }
-            if(!quitting && kind==CaptureKind.Selection && frozenScreen!=null && hotkeyWindow==frozenScreen.Handle &&
+            if(!quitting && kind==CaptureKind.Selection && frozenScreen!=null && !frozenScreen.IsDisposed && hotkeyWindow==frozenScreen.Handle &&
                 hotkeyWindow==Native.GetForegroundWindow()){
                 var selection=frozenScreen.ReadPanelSelection(preferences.ExpandWords);
-                if(selection!=null)await StartTranslation(selection,selection.Anchor.Value,null,true);
+                if(selection!=null)await StartTranslation(selection,selection.Anchor.Value,null,true,keepSource:editing);
                 return;
             }
-            if (capturing || editing || quitting) return;
+            if (capturing || quitting) return;
             capturing = true;
             bool visible = IsVisible;
-            TranslationBubble[] hiddenForScreenshot = {};
+            var hiddenForScreenshot = new Tuple<TranslationBubble,System.Drawing.Rectangle>[0];
             Reading next = null;
             try
             {
                 if (image)
                 {
-                    hiddenForScreenshot=bubbleOrder.Where(b=>b.IsVisible && !b.ClosingNow).ToArray();
-                    var hidden=Task.WhenAll(hiddenForScreenshot.Select(popup=>popup.HideForCapture()));
-                    Hide();
+                    hiddenForScreenshot=bubbleOrder.Where(b=>b.IsVisible && !b.ClosingNow)
+                        .Select(b=>Tuple.Create(b,b.ScreenBounds)).ToArray();
+                    var hidden=Task.WhenAll(hiddenForScreenshot.Select(item=>item.Item1.HideForCapture()));
+                    if(!editing || host.Handle!=(hotkeyWindow==IntPtr.Zero?Native.GetForegroundWindow():hotkeyWindow))Hide();
                     await Task.WhenAll(hidden,Task.Delay(200));
                     if (quitting) return;
                     using (var picker = new Snip())
@@ -448,8 +495,8 @@ namespace Pisces
                     {
                         // Release other monitors as soon as the picker hands off its frozen frame.
                         var bounds=frozenScreen.MonitorBounds;
-                        foreach(var popup in hiddenForScreenshot)
-                            if(bubbleOrder.Contains(popup) && !popup.ClosingNow && !bounds.IntersectsWith(popup.ScreenBounds))popup.Show();
+                        foreach(var item in hiddenForScreenshot)
+                            if(bubbleOrder.Contains(item.Item1) && !item.Item1.ClosingNow && !bounds.IntersectsWith(item.Item2))item.Item1.Show();
                         if(visible && Forms.Screen.FromHandle(host.Handle).Bounds!=bounds)Show();
                         frozenScreen.Show();
                         await frozenScreen.ClosedTask;
@@ -488,7 +535,7 @@ namespace Pisces
                         }
                         finally { capture.Cancel(); }
                     }
-                    if (next == null) { ShowHome(); return; }
+                    if (next == null) { SuspendSettings();ShowHome();return; }
                 }
                 if (quitting) return;
             }
@@ -496,6 +543,7 @@ namespace Pisces
             {
                 Reveal(false);
                 status.Text = ex is ArgumentException || ex is InvalidOperationException ? ex.Message : "读取失败，请重选或使用截图。";
+                if(editing)WorkspaceSelection.Notice(this,status.Text);
                 return;
             }
             finally
@@ -507,8 +555,8 @@ namespace Pisces
                     frozenScreen=null;
                 }
                 capturing = false;
-                foreach(var popup in hiddenForScreenshot)
-                    if(!quitting && bubbleOrder.Contains(popup) && !popup.ClosingNow && !popup.IsVisible)popup.Show();
+                foreach(var item in hiddenForScreenshot)
+                    if(!quitting && bubbleOrder.Contains(item.Item1) && !item.Item1.ClosingNow && !item.Item1.IsVisible)item.Item1.Show();
                 if (openAfterCapture)
                 {
                     bool settings = settingsAfterCapture;
@@ -516,7 +564,7 @@ namespace Pisces
                     QueueOpen(settings);
                 }
             }
-            await StartTranslation(next,next.Anchor ?? Forms.Cursor.Position,null,true);
+            await StartTranslation(next,next.Anchor ?? Forms.Cursor.Position,null,true,keepSource:editing);
         }
         void QueueOpen(bool settings)
         {
@@ -526,7 +574,7 @@ namespace Pisces
         {
             if(reading==next)return;
             var previous=reading;
-            if(previous!=null)previous.Draft=question.Text;
+            if(previous!=null && question!=null)previous.Draft=question.Text;
             reading = next;
             CancelIfUnused(previous);
             screenshot = null;
@@ -542,14 +590,19 @@ namespace Pisces
                     screenshot.Freeze();
                 }
             }
-            question.Text=next.Draft ?? "";
+            if(view!=null)PresentReading();
+        }
+        void PresentReading()
+        {
+            question.Text=reading.Draft ?? "";
             ShowReader();
             SetTab(false);
-            status.Text=next.Status ?? "";
+            status.Text=reading.Status ?? "";
         }
         void SetTab(bool source)
         {
             showSource = source;
+            parkedScroll=0;
             Part<Button>("Source").Background = source ? Tint : Brushes.Transparent;
             Part<Button>("Translated").Background = source ? Brushes.Transparent : Tint;
             Render();
@@ -564,6 +617,7 @@ namespace Pisces
         }
         void Render()
         {
+            if(Content==null)return;
             paper.Children.Clear();
             if (reading == null) return;
             if (showSource)
@@ -589,7 +643,8 @@ namespace Pisces
                     paper.Children.Add(new BlockPanel(result.blocks, (double)screenshot.PixelHeight / screenshot.PixelWidth));
                 else TableLayout.Populate(paper, result.Plain, text => Selectable(text, 18));
                 if (!String.IsNullOrWhiteSpace(result.ipa))
-                    paper.Children.Add(new TextBlock { Text = result.ipa, Foreground = Muted, Margin = new Thickness(0,3,0,4) });
+                    paper.Children.Add(new TextBlock { Text = reading.SecondLanguage=="en" ? Pronunciation.EnglishDisplay(result.ipa) : result.ipa,
+                        Foreground = Muted, Margin = new Thickness(0,3,0,4) });
                 for(int i=1;i+1<reading.History.Count;i+=2)
                     AppendTurn(new KeyValuePair<string,string>(reading.History[i].Value,reading.History[i+1].Value));
             }
@@ -603,6 +658,7 @@ namespace Pisces
         }
         void UpdateControls()
         {
+            if(view==null)return;
             UpdateSpeechButton();
             bool done = reading != null && reading.Result != null;
             bool busy = reading!=null && requests.ContainsKey(reading);
@@ -647,7 +703,7 @@ namespace Pisces
         void Report(Reading source,string message)
         {
             source.Status=message;
-            if(source==reading)status.Text=message;
+            if(source==reading && status!=null)status.Text=message;
         }
         void TranslationError(Reading source,string message)
         {
@@ -698,7 +754,7 @@ namespace Pisces
                         var first=Reading.Turn("model_output",current.Result.Plain);
                         if(current.History.Count==0)current.History.Add(first);
                         else current.History[0]=first;
-                        if(current==reading)Render();
+                        if(current==reading && view!=null)Render();
                         foreach(var popup in WindowsFor(current))popup.Display(current,current.LastUsage.Label(true),regenerate);
                     }
                     else
@@ -711,7 +767,7 @@ namespace Pisces
                         {
                             question.Clear();
                             if (showSource) SetTab(false);
-                            else AppendTurn(turn);
+                            else if(Content!=null)AppendTurn(turn);
                             Part<ScrollViewer>("Scroll").ScrollToEnd();
                         }
                     }
@@ -778,9 +834,10 @@ namespace Pisces
             OpenSpeechSettings();
             Part<ComboBox>("FirstLanguagePicker").SelectedValue=preferences.FirstLanguage;
             Part<ComboBox>("SecondLanguagePicker").SelectedValue=preferences.SecondLanguage;
-            Part<TextBox>("SelectShortcut").Text = preferences.SelectKey;
-            Part<TextBox>("SnipShortcut").Text = preferences.SnipKey;
+            RefreshShortcutButtons();
             Part<CheckBox>("ExpandWords").IsChecked = preferences.ExpandWords;
+            Part<ComboBox>("AutoMorphPicker").SelectedIndex=(int)preferences.AutoMorph;
+            Part<ComboBox>("ExampleCountPicker").SelectedIndex=preferences.ExampleCount==2 ? 1 : 0;
             Part<CheckBox>("ShowTokenUsage").IsChecked = preferences.ShowTokenUsage;
             Part<TextBlock>("SettingsError").Text = "";
             var autoStart=Part<CheckBox>("AutoStart");
@@ -789,6 +846,7 @@ namespace Pisces
         }
         void SaveSettings()
         {
+            if(choosingProvider && settingsSection=="Models")return;
             try
             {
                 StoreProfileFields();
@@ -796,13 +854,15 @@ namespace Pisces
                 next.ActiveId=edited==null?null:edited.Id;
                 next.FirstLanguage=Part<ComboBox>("FirstLanguagePicker").SelectedValue as string;
                 next.SecondLanguage=Part<ComboBox>("SecondLanguagePicker").SelectedValue as string;
-                next.SelectKey=Part<TextBox>("SelectShortcut").Text;
-                next.SnipKey=Part<TextBox>("SnipShortcut").Text;
                 next.ExpandWords=Part<CheckBox>("ExpandWords").IsChecked==true;
+                next.AutoMorph=(AutoMorphMode)Part<ComboBox>("AutoMorphPicker").SelectedIndex;
+                next.ExampleCount=Part<ComboBox>("ExampleCountPicker").SelectedIndex==1 ? 2 : 1;
                 next.ShowTokenUsage=Part<CheckBox>("ShowTokenUsage").IsChecked==true;
                 next.UseBailianSpeech=Part<ComboBox>("SpeechSource").SelectedIndex==1;
                 next.SpeechKey=Part<PasswordBox>("SpeechSecret").Password;
                 next.SpeechHost=Part<ComboBox>("SpeechRegion").SelectedValue as string;
+                next.EnglishSpeechVoice=Part<ComboBox>("EnglishSpeechVoice").SelectedIndex==1 ? "loongandy_v3" : null;
+                next.WordSpeech=(WordSpeechMode)Part<ComboBox>("WordSpeechPicker").SelectedIndex;
                 try {next.Validate();}
                 catch(ArgumentException) { LocateSettingsError(next);throw; }
                 foreach (var name in new[]{next.SelectKey,next.SnipKey})
@@ -816,7 +876,7 @@ namespace Pisces
                 else Credentials.Save(next.Encode());
                 preferences = next;
                 speech.Configure(preferences);
-                foreach(var popup in bubbles.Keys)popup.SetShowTokenUsage(preferences.ShowTokenUsage);
+                foreach(var popup in bubbles.Keys){popup.AutoMorph=preferences.AutoMorph;popup.ExampleCount=preferences.ExampleCount;popup.SetShowTokenUsage(preferences.ShowTokenUsage);}
                 UpdateControls();
                 UpdateHints();
                 CloseSettings();
@@ -834,7 +894,6 @@ namespace Pisces
             Part<PasswordBox>("SpeechSecret").Clear();
             Part<ComboBox>("SpeechKeyProfiles").ItemsSource=null;
             Part<ComboBox>("SpeechKeyProfiles").Visibility=Visibility.Collapsed;
-            HideProviderPicker();
             Part<Button>("Config").Focus();
         }
         protected override void OnClosing(CancelEventArgs e)
@@ -842,30 +901,32 @@ namespace Pisces
             if (!quitting)
             {
                 e.Cancel = true;
-                CloseRecent();
-                CloseUsageHistory();
+                if(view!=null){CloseRecent();CloseUsageHistory();}
                 if (draft!=null) CloseSettings();
+                if(Content!=null)parkedScroll=Part<ScrollViewer>("Scroll").VerticalOffset;
                 Hide();
+                if(Content!=null){
+                    Content=null;
+                    paper.Children.Clear();
+                }
             }
             base.OnClosing(e);
         }
         protected override void OnClosed(EventArgs e)
         {
+            StopShortcutRecording();
             updateLifetime.Cancel();
+            updateLifetime.Dispose();
             quitting = true;
-            CloseRecent();
-            CloseUsageHistory();
+            if(view!=null){CloseRecent();CloseUsageHistory();}
             if(frozenScreen!=null)frozenScreen.Close();
             if(activeSnip!=null)activeSnip.Close();
             speech.Changed-=UpdateSpeechButton;
             speech.Stop();
-            EndApiSettings();
+            if(view!=null)EndApiSettings();
             foreach(var popup in bubbleOrder.ToArray())popup.Close();
             foreach(var operation in requests.Values.ToArray())operation.Cancel();
             foreach (var id in registered.Values) Native.UnregisterHotKey(host.Handle, id);
-            tray.Visible = false;
-            tray.ContextMenuStrip.Dispose();
-            tray.Dispose(); icon.Dispose();
             base.OnClosed(e);
         }
     }

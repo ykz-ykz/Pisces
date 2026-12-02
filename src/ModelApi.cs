@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
@@ -13,6 +14,7 @@ namespace Pisces
     internal static class ModelApi
     {
         static readonly HttpClient Client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}) { Timeout=TimeSpan.FromSeconds(90) };
+        static readonly ConcurrentDictionary<string,string> lightModes=new ConcurrentDictionary<string,string>();
         static JavaScriptSerializer Json() { return new JavaScriptSerializer{MaxJsonLength=32*1024*1024}; }
 
         static async Task<string> Send(ApiProfile profile,string path,object payload,CancellationToken token)
@@ -20,12 +22,16 @@ namespace Pisces
             string url=profile.Endpoint(path), key=profile.ApiKey();
             using(var request=new HttpRequestMessage(payload==null?HttpMethod.Get:HttpMethod.Post,url))
             {
-                if(profile.IsGoogle)
+                try
                 {
-                    request.Headers.Add("x-goog-api-key",key);
-                    if(payload!=null) request.Headers.Add("Api-Revision","2026-05-20");
+                    if(profile.IsGoogle)
+                    {
+                        request.Headers.Add("x-goog-api-key",key);
+                        if(payload!=null) request.Headers.Add("Api-Revision","2026-05-20");
+                    }
+                    else if(key.Length>0) request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
                 }
-                else if(key.Length>0) request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
+                catch(FormatException) { throw new InvalidOperationException(profile.Name+" 的 API Key 格式无效，请检查后重新粘贴。"); }
                 if(payload!=null) request.Content=new StringContent(Json().Serialize(payload),Encoding.UTF8,"application/json");
                 using(var reply=await Client.SendAsync(request,token).ConfigureAwait(false))
                 {
@@ -101,6 +107,39 @@ namespace Pisces
         sealed class Catalog { public Row[] models {get;set;} public Row[] data {get;set;} public string nextPageToken {get;set;} public bool has_more {get;set;} public string last_id {get;set;} }
         sealed class Row { public string name {get;set;} public string id {get;set;} }
 
+        static string[] LightModes(ApiProfile profile)
+        {
+            var protocol=ThinkingMode.Protocol(profile.IsGoogle,profile.BaseUrl,profile.Model);
+            if(protocol==ThinkingProtocol.TranslationOnly)return new[]{"default"};
+            if(protocol==ThinkingProtocol.Gemini)return new[]{"minimal","low","default"};
+            if(protocol==ThinkingProtocol.Toggle)return new[]{"none","default"};
+            return new[]{"none","low","default"};
+        }
+        internal static async Task<Gemini.Answer> RequestLight(object input,string instruction,object schema,ApiProfile profile,CancellationToken token,string activity,bool conversation=false,string chatFormat=null)
+        {
+            var modes=LightModes(profile);
+            string accepted;
+            int start=lightModes.TryGetValue(profile.Route,out accepted)?Math.Max(0,Array.IndexOf(modes,accepted)):0;
+            for(int i=start;;i++)
+            {
+                try{
+                    var answer=await Request(input,instruction,schema,profile,token,activity,conversation,chatFormat,modes[i]).ConfigureAwait(false);
+                    lightModes[profile.Route]=modes[i];
+                    return answer;
+                }
+                catch(InvalidOperationException ex){
+                    if(i+1>=modes.Length || !ex.Data.Contains("ThinkingRejected"))throw;
+                }
+            }
+        }
+        static string ExtractJson(string text)
+        {
+            if(text.StartsWith("```") && text.EndsWith("```") && text.IndexOf('\n')>=0)
+                text=text.Substring(text.IndexOf('\n')+1,text.LastIndexOf("```",StringComparison.Ordinal)-text.IndexOf('\n')-1).Trim();
+            if(text.StartsWith("{",StringComparison.Ordinal) && text.EndsWith("}",StringComparison.Ordinal))return text;
+            int open=text.IndexOf('{'),close=text.LastIndexOf('}');
+            return open>=0 && close>open ? text.Substring(open,close-open+1).Trim() : text;
+        }
         internal static async Task<Gemini.Answer> Request(object input,string instruction,object schema,ApiProfile profile,CancellationToken token,string activity,bool conversation=false,string chatFormat=null,string thinkingMode=null)
         {
             var json=Json();
@@ -141,8 +180,7 @@ namespace Pisces
                     text=choice==null || choice.message==null?null:choice.message.FinalText();
                     if(String.IsNullOrWhiteSpace(text) || choice.finish_reason=="length")throw new InvalidOperationException("模型未返回完整文字，请检查模型或缩小选区。");
                     text=text.Trim();
-                    if(schema!=null && text.StartsWith("```") && text.EndsWith("```") && text.IndexOf('\n')>=0)
-                        text=text.Substring(text.IndexOf('\n')+1,text.LastIndexOf("```",StringComparison.Ordinal)-text.IndexOf('\n')-1).Trim();
+                    if(schema!=null)text=ExtractJson(text);
                 }
                 return new Gemini.Answer{Text=text,Tokens=usage};
             }

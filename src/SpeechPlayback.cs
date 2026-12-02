@@ -11,6 +11,8 @@ namespace Pisces
     {
         readonly SemaphoreSlim output=new SemaphoreSlim(1,1);
         bool cloud;
+        string englishVoice;
+        WordSpeechMode wordSpeech;
         string speechHost=BailianSpeech.Beijing,speechKey="";
         CancellationTokenSource active;
         public Reading Current { get; private set; }
@@ -20,8 +22,10 @@ namespace Pisces
         public void Configure(Preferences settings)
         {
             string key=settings.SpeechKey ?? "";
-            if(cloud!=settings.UseBailianSpeech || cloud && (speechHost!=settings.SpeechHost || speechKey!=key))Stop();
+            if(cloud!=settings.UseBailianSpeech || wordSpeech!=settings.WordSpeech || cloud &&
+                (speechHost!=settings.SpeechHost || speechKey!=key || englishVoice!=settings.EnglishSpeechVoice))Stop();
             cloud=settings.UseBailianSpeech;speechHost=settings.SpeechHost;speechKey=key;
+            englishVoice=settings.EnglishSpeechVoice;wordSpeech=settings.WordSpeech;
         }
 
         public static string TextFor(Reading reading)
@@ -46,7 +50,8 @@ namespace Pisces
             string text=TextFor(reading);
             if(stop || String.IsNullOrWhiteSpace(text))return null;
             bool useCloud=cloud;
-            string host=speechHost,key=speechKey;
+            string host=speechHost,key=speechKey,voice=englishVoice;
+            var mode=wordSpeech;
             using(var operation=new CancellationTokenSource())
             {
                 active=operation;Current=reading;owner=source;
@@ -57,16 +62,30 @@ namespace Pisces
                     try
                     {
                         await Task.Run(async delegate {
-                            if(useCloud)
+                            var parts=Parts(reading,text);
+                            var selected=mode==WordSpeechMode.VoiceDefault ? null : EnglishSpeechReading.Selected(reading);
+                            if(selected!=null && parts.Count==1 && parts[0].Key=="en")
                             {
-                                var parts=Parts(reading,text);
-                                if(parts.All(p=>BailianSpeech.Voice(p.Key,host)!=null))
+                                if(useCloud && mode==WordSpeechMode.FollowReading)
                                 {
-                                    await BailianSpeech.Play(parts,host,key,operation.Token).ConfigureAwait(false);
-                                    return;
+                                    byte[] clip=null;
+                                    try {clip=await BailianSpeech.VerifiedClip(selected,host,key,operation.Token).ConfigureAwait(false);}
+                                    catch(InvalidOperationException){operation.Token.ThrowIfCancellationRequested();}
+                                    if(clip!=null)
+                                    {
+                                        using(var player=new PcmPlayback(operation.Token)){player.Write(clip,clip.Length);player.Drain();}
+                                        return;
+                                    }
                                 }
+                                Speak(parts,operation.Token,selected);
+                                return;
                             }
-                            Speak(reading,text,operation.Token);
+                            if(useCloud && parts.All(p=>BailianSpeech.Voice(p.Key,host)!=null))
+                            {
+                                await BailianSpeech.Play(parts,host,key,operation.Token,voice).ConfigureAwait(false);
+                                return;
+                            }
+                            Speak(parts,operation.Token);
                         },operation.Token);
                     }
                     finally {output.Release();}
@@ -102,31 +121,33 @@ namespace Pisces
             }
             return parts;
         }
-        static PromptBuilder MakePrompt(SpeechSynthesizer synth,Reading reading,string text)
+        static PromptBuilder MakePrompt(SpeechSynthesizer synth,List<KeyValuePair<string,string>> parts,EnglishSpeechReading selected=null)
         {
             var voices=synth.GetInstalledVoices().Where(v=>v.Enabled).Select(v=>v.VoiceInfo)
                 .OrderByDescending(v=>v.Name==synth.Voice.Name).ToList();
-            var prompt=new PromptBuilder();
+            var prompt=selected==null ? new PromptBuilder() : new PromptBuilder(System.Globalization.CultureInfo.GetCultureInfo("en-US"));
             bool hasSpokenLine=false;
-            foreach(var part in Parts(reading,text))
+            foreach(var part in parts)
             {
-                var voice=voices.FirstOrDefault(v=>v.Culture.TwoLetterISOLanguageName==part.Key);
+                var voice=(selected==null ? null : voices.FirstOrDefault(v=>v.Culture.Name=="en-US")) ??
+                    voices.FirstOrDefault(v=>v.Culture.TwoLetterISOLanguageName==part.Key);
                 if(voice==null)throw new InvalidOperationException("请先在 Windows 语音设置中安装"+TranslationLanguage.Label(part.Key)+"语音。");
                 if(hasSpokenLine)prompt.AppendBreak(TimeSpan.FromMilliseconds(180));
                 prompt.StartVoice(voice.Name);
-                prompt.AppendText(part.Value);
+                if(selected!=null && part.Key=="en")prompt.AppendTextWithPronunciation(selected.Word,selected.WindowsIpa);
+                else prompt.AppendText(part.Value);
                 prompt.EndVoice();
                 hasSpokenLine=true;
             }
             return prompt;
         }
-        static void Speak(Reading reading,string text,CancellationToken cancel)
+        static void Speak(List<KeyValuePair<string,string>> parts,CancellationToken cancel,EnglishSpeechReading selected=null)
         {
             cancel.ThrowIfCancellationRequested();
             using(var synth=new SpeechSynthesizer())
             using(var finished=new ManualResetEvent(false))
             {
-                var prompt=MakePrompt(synth,reading,text);
+                var prompt=MakePrompt(synth,parts,selected);
                 synth.SetOutputToDefaultAudioDevice();
                 Exception error=null;
                 synth.SpeakCompleted+=delegate(object sender,SpeakCompletedEventArgs e){error=e.Error;finished.Set();};

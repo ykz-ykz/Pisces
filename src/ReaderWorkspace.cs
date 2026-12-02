@@ -23,7 +23,13 @@ namespace Pisces
             Click("NavHome",delegate {SuspendSettings();ShowHome();});
             Click("ChangeLanguages",delegate {Settings();FocusSetting("Translation","FirstLanguagePicker");});
             Click("EditShortcut",delegate {Settings();FocusSetting("Keys","SelectShortcut");});
-            Click("HomeModel",delegate {Settings();FocusSetting("Models",edited==null?"AddProfile":"ModelId");});
+            Click("HomeModel",delegate {
+                Settings();
+                if(choosingProvider && edited!=null)choosingProvider=false;
+                UpdateServiceEditor();
+                FocusSetting("Models",edited==null?"AddProfile":"ModelId");
+                if(edited==null)OpenProviderPicker();
+            });
             settingsScroll=new ReaderScroll(Part<ScrollViewer>("SettingsScroll"));
             var rail=Part<Grid>("SectionRail");
             var underline=new TransformGroup();
@@ -55,8 +61,8 @@ namespace Pisces
                 new ReaderScroll(Part<ScrollViewer>(name));
             foreach(var name in new[]{"UsageRows","RecentBlocks","ModelChoices"})
                 WireListScroll(Part<ListBox>(name));
-            foreach(var name in new[]{"ProfilePicker","ThinkingPicker","ProviderPreset","FirstLanguagePicker","SecondLanguagePicker",
-                "SpeechSource","SpeechRegion","SpeechKeyProfiles","UsageMonth","RecentPicker"})
+            foreach(var name in new[]{"AutoMorphPicker","ProfilePicker","ThinkingPicker","FirstLanguagePicker","SecondLanguagePicker",
+                "SpeechSource","SpeechRegion","EnglishSpeechVoice","WordSpeechPicker","SpeechKeyProfiles","UsageMonth","RecentPicker"})
                 WirePicker(Part<ComboBox>(name));
             foreach(var name in new[]{"ExpandWords","ShowTokenUsage","AutoStart"})
                 WireSwitch(Part<CheckBox>(name));
@@ -141,6 +147,7 @@ namespace Pisces
             int direction=Array.IndexOf(SettingsSections,section)-Array.IndexOf(SettingsSections,settingsSection);
             Part<Border>("SettingsFooter").Visibility=section=="About"?Visibility.Collapsed:Visibility.Visible;
             settingsSection=section;
+            UpdateServiceEditor();
             foreach(var name in SettingsSections)
                 Part<StackPanel>("Section"+name).Visibility=name==section ? Visibility.Visible : Visibility.Collapsed;
             settingsScroll.ToTop();
@@ -206,9 +213,13 @@ namespace Pisces
                 try {profile.Validate(profile==next.Active);}
                 catch(ArgumentException)
                 {
+                    choosingProvider=false;
+                    if(pendingProfile!=null && profile!=pendingProfile)pendingProfile=previousProfile=null;
                     if(profile!=edited)ShowProfile(profile);
+                    else UpdateServiceEditor();
                     Part<CheckBox>("ConnectionDetails").IsChecked=true;
-                    string field=String.IsNullOrWhiteSpace(profile.Name)?"ProfileName":"ModelId";
+                    string field=String.IsNullOrWhiteSpace(profile.Name)?"ProfileName":
+                        (profile.StoredKey??"").Any(c=>Char.IsWhiteSpace(c) || Char.IsControl(c) || c>127)?"Secret":"ModelId";
                     try {profile.Endpoint("models");}catch(ArgumentException){field="BaseUrl";}
                     FocusSetting("Models",field);return;
                 }

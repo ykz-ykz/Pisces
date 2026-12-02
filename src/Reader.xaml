@@ -175,8 +175,8 @@
               <Button Name="EditShortcut" DockPanel.Dock="Right" VerticalAlignment="Center" ToolTip="更改划词快捷键" AutomationProperties.Name="更改划词快捷键" Margin="6,0,0,0" Padding="7,3" Background="#F4F2F8" BorderBrush="Transparent"><TextBlock Name="SelectHint" FontSize="11" Foreground="#666076"/></Button>
               <StackPanel><TextBlock Text="划词翻译" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Margin="0,2,0,0" Text="在其他应用选中文字后按快捷键。"/></StackPanel>
             </DockPanel></Border>
-            <Button Name="HomeModel" Style="{StaticResource Quiet}" HorizontalContentAlignment="Stretch" Padding="3,9" Margin="0,5,0,0" ToolTip="更改当前翻译模型" AutomationProperties.Name="更改当前翻译模型">
-              <DockPanel><TextBlock Text="当前模型" Style="{StaticResource Hint}" Margin="0,0,9,0"/><TextBlock DockPanel.Dock="Right" Text="更改" Foreground="{StaticResource Accent}" FontSize="12"/><TextBlock Name="HomeModelId" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/></DockPanel>
+            <Button Name="HomeModel" Style="{StaticResource Quiet}" HorizontalContentAlignment="Stretch" Padding="3,9" Margin="0,5,0,0">
+              <DockPanel><TextBlock Text="当前模型" Style="{StaticResource Hint}" Margin="0,0,9,0"/><TextBlock Name="HomeModelAction" DockPanel.Dock="Right" Foreground="{StaticResource Accent}" FontSize="12"/><TextBlock Name="HomeModelId" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/></DockPanel>
             </Button>
           </StackPanel>
         </ScrollViewer>
@@ -208,21 +208,19 @@
       <ScrollViewer Grid.Row="2" Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
         <Grid Margin="0,0,5,0">
           <StackPanel Name="SectionModels">
-            <Border Style="{StaticResource Card}"><StackPanel>
+            <Border Name="CurrentServiceCard" Style="{StaticResource Card}"><StackPanel>
               <DockPanel Margin="0,0,0,8"><Button DockPanel.Dock="Right" Name="AddProfile" Content="＋ 添加服务" Style="{StaticResource Quiet}" Padding="7,4" Foreground="{StaticResource Accent}"/>
                 <TextBlock Text="当前服务" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/></DockPanel>
-              <DockPanel><Button DockPanel.Dock="Right" Name="RemoveProfile" Content="移除" ToolTip="移除所选配置，保存设置后生效" Margin="7,0,0,0"/>
+              <DockPanel Name="CurrentProfileRow"><Button DockPanel.Dock="Right" Name="RemoveProfile" Content="移除" ToolTip="移除所选配置，保存设置后生效" Margin="7,0,0,0"/>
                 <ComboBox Name="ProfilePicker" DisplayMemberPath="Name" AutomationProperties.Name="当前服务配置"/></DockPanel>
               <TextBlock Name="NoProfiles" Style="{StaticResource Hint}" Text="尚未配置服务，添加后即可选择模型。" Visibility="Collapsed" Margin="0,5,0,0"/>
-              <StackPanel Name="AddProviderPanel" Visibility="Collapsed" Margin="0,11,0,0">
-                <Label Target="{Binding ElementName=ProviderPreset}" Content="选择服务商"/>
-                <DockPanel><Button Name="ConfirmProvider" DockPanel.Dock="Right" Content="添加" Style="{StaticResource Primary}" Margin="7,0,0,0"/>
-                  <Button Name="CancelProvider" DockPanel.Dock="Right" Content="取消" Style="{StaticResource Quiet}"/>
-                  <ComboBox Name="ProviderPreset" AutomationProperties.Name="选择服务商"/></DockPanel>
-              </StackPanel>
             </StackPanel></Border>
-            <StackPanel Name="ProfileFields">
-              <Border Style="{StaticResource Card}"><StackPanel>
+            <Border Name="AddProviderPanel" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel>
+              <TextBlock Name="AddServiceTitle" Text="添加服务" Style="{StaticResource GroupTitle}"/>
+              <StackPanel Name="ProviderChoices" AutomationProperties.Name="选择要添加的服务商"/>
+            </StackPanel></Border>
+            <Grid Name="ProfileFields"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Border Name="ModelCard" Style="{StaticResource Card}"><StackPanel>
                 <Label Content="翻译模型" Target="{Binding ElementName=ModelId}" FontSize="16"/>
                 <DockPanel Margin="0,3,0,4"><Button Name="RefreshModels" Content="刷新目录" DockPanel.Dock="Right" Margin="7,0,0,0"/>
                   <Grid Name="ModelField"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -239,7 +237,7 @@
                 <ComboBox Name="ThinkingPicker" SelectedValuePath="Key" DisplayMemberPath="Value" AutomationProperties.Name="思考强度"/>
                 <TextBlock Name="ThinkingHint" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
               </StackPanel></Border>
-              <Border Style="{StaticResource Card}"><StackPanel>
+              <Border Name="ConnectionCard" Grid.Row="1" Style="{StaticResource Card}"><StackPanel>
                 <CheckBox Name="ConnectionDetails" Content="连接信息" FontWeight="SemiBold" AutomationProperties.Name="展开连接信息"
                    ToolTip="查看或编辑配置名称、基础地址和 API Key">
                   <CheckBox.Template><ControlTemplate TargetType="CheckBox"><DockPanel Background="Transparent" MinHeight="28"><Path x:Name="Arrow" DockPanel.Dock="Right" VerticalAlignment="Center" Data="M0,0 L4,4 8,0" Stroke="#746584" StrokeThickness="1.5" RenderTransformOrigin=".5,.5"/><ContentPresenter VerticalAlignment="Center"/></DockPanel>
@@ -254,7 +252,7 @@
                   <Label Target="{Binding ElementName=ProfileName}" Content="配置名称" Margin="0,12,0,0"/><TextBox Name="ProfileName" MaxLength="60" AutomationProperties.Name="配置名称"/>
                 </StackPanel>
               </StackPanel></Border>
-            </StackPanel>
+            </Grid>
           </StackPanel>
           <StackPanel Name="SectionTranslation" Visibility="Collapsed">
             <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="翻译语言" Style="{StaticResource GroupTitle}"/>
@@ -264,6 +262,12 @@
               </Grid><TextBlock Name="LanguageRuleHint" Style="{StaticResource Hint}" Margin="0,8,0,0"><TextBlock.Text><MultiBinding StringFormat="其他语言译为{0}，{0}原文译为{1}。"><Binding ElementName="FirstLanguagePicker" Path="SelectedItem.Name"/><Binding ElementName="SecondLanguagePicker" Path="SelectedItem.Name"/></MultiBinding></TextBlock.Text></TextBlock>
             </StackPanel></Border>
             <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="划词与显示" Style="{StaticResource GroupTitle}"/>
+              <Label Content="自动 AI 构词" Target="{Binding ElementName=AutoMorphPicker}"/>
+              <ComboBox Name="AutoMorphPicker" AutomationProperties.Name="自动 AI 构词"><ComboBoxItem Content="关闭"/><ComboBoxItem Content="优先默认"/><ComboBoxItem Content="保持开启"/></ComboBox>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,12" Text="手动展开英语词典时生效。优先默认仅在没有本地分析时生成；保持开启会优先生成 AI 分析。"/>
+              <Label Content="词典例句数量" Target="{Binding ElementName=ExampleCountPicker}"/>
+              <ComboBox Name="ExampleCountPicker" AutomationProperties.Name="词典例句数量"><ComboBoxItem Content="1 句"/><ComboBoxItem Content="2 句"/></ComboBox>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,12" Text="点击词典中的具体释义，在下方生成对应语境例句。"/>
               <CheckBox Name="ExpandWords" Content="自动补全选中的单词"/><CheckBox Name="ShowTokenUsage" Content="显示 token 用量" ToolTip="显示输入、含思考的输出总数、缓存命中数和模型 ID"/>
             </StackPanel></Border>
             <Border Style="{StaticResource Card}"><CheckBox Name="AutoStart" Content="登录 Windows 后在后台启动"/></Border>
@@ -273,18 +277,29 @@
               <ComboBox Name="SpeechSource" AutomationProperties.Name="朗读来源"><ComboBoxItem Content="Windows 离线语音"/><ComboBoxItem Content="阿里云百炼"/></ComboBox>
               <StackPanel Name="SpeechCloudFields" Visibility="Collapsed" Margin="0,14,0,0">
                 <Label Target="{Binding ElementName=SpeechRegion}" Content="服务地域"/><ComboBox Name="SpeechRegion" SelectedValuePath="Tag" AutomationProperties.Name="语音地域"/>
+                <Label Target="{Binding ElementName=EnglishSpeechVoice}" Content="常规英语音色" Margin="0,13,0,0"/>
+                <ComboBox Name="EnglishSpeechVoice" AutomationProperties.Name="常规英语音色"><ComboBoxItem Content="使用地域默认音色"/><ComboBoxItem Content="Andy · 美式男声"/></ComboBox>
+                <TextBlock Name="VoiceRateHint" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,5,0,0"/>
                 <Label Target="{Binding ElementName=SpeechSecret}" Content="语音 API Key" Margin="0,13,0,0"/><PasswordBox Name="SpeechSecret" AutomationProperties.Name="语音 API Key"/>
                 <WrapPanel Margin="0,8,0,0"><Button Name="ReuseSpeechKey" Content="复用百炼配置的密钥" ToolTipService.ShowOnDisabled="True"/>
                   <TextBlock Name="SpeechKeyHint" Style="{StaticResource Hint}" Margin="7,0,0,0" VerticalAlignment="Center"/></WrapPanel>
                 <ComboBox Name="SpeechKeyProfiles" Visibility="Collapsed" Margin="0,6,0,0" DisplayMemberPath="Name" AutomationProperties.Name="选择要复用的百炼配置"/>
               </StackPanel>
             </StackPanel></Border>
+            <Border Style="{StaticResource Card}"><StackPanel>
+              <Label Target="{Binding ElementName=WordSpeechPicker}" Content="英语多音词" FontSize="16" Margin="0,0,0,5"/>
+              <ComboBox Name="WordSpeechPicker" AutomationProperties.Name="英语多音词读音"><ComboBoxItem Content="跟随浮窗音标"/><ComboBoxItem Content="使用 Windows 离线音标朗读"/><ComboBoxItem Content="由常规音色选择读音"/></ComboBox>
+              <TextBlock Name="WordSpeechHint" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,7,0,0"/>
+            </StackPanel></Border>
           </StackPanel>
           <StackPanel Name="SectionKeys" Visibility="Collapsed">
             <Border Style="{StaticResource Card}"><StackPanel><TextBlock Text="全局快捷键" Style="{StaticResource GroupTitle}"/>
-              <TextBlock Text="点击输入框，再按新的组合键。" Style="{StaticResource Hint}" Margin="0,0,0,13"/>
-              <Label Target="{Binding ElementName=SelectShortcut}" Content="划词翻译 / 打开工作台"/><TextBox Name="SelectShortcut" MaxLength="64"/>
-              <Label Target="{Binding ElementName=SnipShortcut}" Content="截图翻译" Margin="0,14,0,0"/><TextBox Name="SnipShortcut" MaxLength="64"/>
+              <Label Target="{Binding ElementName=SelectShortcut}" Content="划词翻译 / 打开工作台"/>
+              <Button Name="SelectShortcut" HorizontalAlignment="Left" HorizontalContentAlignment="Left" MinWidth="205" MinHeight="37"/>
+              <Label Target="{Binding ElementName=SnipShortcut}" Content="截图翻译" Margin="0,14,0,0"/>
+              <Button Name="SnipShortcut" HorizontalAlignment="Left" HorizontalContentAlignment="Left" MinWidth="205" MinHeight="37"/>
+              <TextBlock Name="ShortcutHint" Style="{StaticResource Hint}" Margin="0,12,0,0" AutomationProperties.LiveSetting="Polite"/>
+              <Button Name="SwapShortcuts" Content="交换两个快捷键" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="Collapsed"/>
             </StackPanel></Border>
           </StackPanel>
           <StackPanel Name="SectionAbout" Visibility="Collapsed">

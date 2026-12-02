@@ -15,6 +15,8 @@ namespace Pisces
     {
         Preferences draft;
         ApiProfile edited;
+        ApiProfile previousProfile,pendingProfile;
+        bool choosingProvider;
         CancellationTokenSource catalogRequest;
         bool filling;
         List<string> models=new List<string>();
@@ -25,23 +27,28 @@ namespace Pisces
 
         void WireApiSettings()
         {
-            var presets=Part<ComboBox>("ProviderPreset");
-            presets.ItemsSource=ApiProfile.Presets.Select(p=>p.Name).ToArray();
-            Click("AddProfile",delegate {
-                Part<StackPanel>("AddProviderPanel").Visibility=Visibility.Visible;
-                if(presets.SelectedIndex<0)presets.SelectedIndex=0;
-                presets.Focus();presets.IsDropDownOpen=true;
-            });
-            Click("CancelProvider",delegate {HideProviderPicker();Part<Button>("AddProfile").Focus();});
-            Click("ConfirmProvider",delegate {
-                var name=presets.SelectedItem as string;
-                if(name==null)return;
-                HideProviderPicker();AddApi(name);
-                Part<PasswordBox>("Secret").Focus();
-            });
+            var choices=Part<StackPanel>("ProviderChoices");
+            foreach(var group in ApiProfile.Presets.GroupBy(p=>p.Group))
+            {
+                if(group.Key!=null)choices.Children.Add(new TextBlock {Text=group.Key,Style=(Style)choices.FindResource("Hint"),
+                    Margin=new Thickness(0,6,0,2)});
+                var row=new UniformGrid {Columns=3,HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(0,3,0,6)};
+                row.SizeChanged+=delegate {row.Columns=Math.Max(1,Math.Min(3,(int)(row.ActualWidth/126)));};
+                foreach(var preset in group)
+                {
+                    var button=new Button {Content=preset.Name,MinHeight=34,Margin=new Thickness(0,0,6,5)};
+                    button.Click+=delegate {AddApi(preset.Name);};
+                    row.Children.Add(button);
+                }
+                choices.Children.Add(row);
+            }
+            Click("AddProfile",OpenProviderPicker);
             Click("RemoveProfile",delegate {
                 if(edited==null) return;
                 int index=draft.Profiles.IndexOf(edited);
+                if(index<0) return;
+                if(edited==previousProfile)previousProfile=null;
+                if(edited==pendingProfile)pendingProfile=previousProfile=null;
                 draft.Profiles.RemoveAt(index);
                 ShowProfile(draft.Profiles.ElementAtOrDefault(Math.Min(index,draft.Profiles.Count-1)));
             });
@@ -62,10 +69,46 @@ namespace Pisces
             };
             WireModelSearch();
         }
-        void HideProviderPicker()
+        void OpenProviderPicker()
         {
-            Part<ComboBox>("ProviderPreset").IsDropDownOpen=false;
-            Part<StackPanel>("AddProviderPanel").Visibility=Visibility.Collapsed;
+            if(choosingProvider || pendingProfile!=null)return;
+            StoreProfileFields();
+            previousProfile=edited;
+            choosingProvider=true;
+            CloseModelSearch();
+            UpdateServiceEditor();
+            settingsScroll.ToTop();
+            Part<StackPanel>("ProviderChoices").MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        }
+        bool CancelServiceAddition()
+        {
+            bool creating=pendingProfile!=null && edited==pendingProfile;
+            if(settingsSection!="Models" || (!choosingProvider && !creating))return false;
+            if(pendingProfile!=null){draft.Profiles.Remove(pendingProfile);catalogs.Remove(pendingProfile);}
+            var previous=previousProfile!=null && draft.Profiles.Contains(previousProfile)
+                ? previousProfile : draft.Profiles.FirstOrDefault();
+            choosingProvider=false;pendingProfile=previousProfile=null;
+            ShowProfile(previous);
+            Part<TextBlock>("SettingsError").Text="";
+            FocusSetting("Models","AddProfile");
+            return true;
+        }
+        void UpdateServiceEditor()
+        {
+            bool creating=pendingProfile!=null && edited==pendingProfile;
+            bool adding=choosingProvider || creating;
+            Part<Border>("CurrentServiceCard").Visibility=adding?Visibility.Collapsed:Visibility.Visible;
+            Part<Border>("AddProviderPanel").Visibility=adding?Visibility.Visible:Visibility.Collapsed;
+            Part<TextBlock>("AddServiceTitle").Text=creating?"添加服务 · "+pendingProfile.Name:"添加服务";
+            Part<StackPanel>("ProviderChoices").Visibility=choosingProvider?Visibility.Visible:Visibility.Collapsed;
+            Part<Grid>("ProfileFields").Visibility=!choosingProvider && edited!=null?Visibility.Visible:Visibility.Collapsed;
+            Grid.SetRow(Part<Border>("ConnectionCard"),creating?0:1);
+            Grid.SetRow(Part<Border>("ModelCard"),creating?1:0);
+            var save=Part<Button>("Save");
+            save.Visibility=choosingProvider && settingsSection=="Models"?Visibility.Collapsed:Visibility.Visible;
+            save.Content=creating && settingsSection=="Models"?"保存并使用":"保存设置";
+            save.ToolTip=save.Content+" (Ctrl+S)";
+            Part<Button>("Cancel").Content=adding && settingsSection=="Models"?"取消添加":"取消";
         }
         void WireModelSearch()
         {
@@ -164,13 +207,16 @@ namespace Pisces
         }
         void AddApi(string template)
         {
-            StoreProfileFields();
+            if(!choosingProvider)return;
             var profile=ApiProfile.Create(template);
-            int suffix=2;
-            while(draft.Profiles.Any(p=>p.Name==profile.Name)) profile.Name=template+" "+suffix++;
+            profile.Name=ApiProfile.AvailableName(template,draft.Profiles);
             draft.Profiles.Add(profile);
+            choosingProvider=false;pendingProfile=profile;
             ShowProfile(profile);
             Part<CheckBox>("ConnectionDetails").IsChecked=true;
+            settingsScroll.ToTop();
+            if(String.IsNullOrEmpty(profile.BaseUrl))Part<TextBox>("BaseUrl").Focus();
+            else Part<PasswordBox>("Secret").Focus();
         }
         void ShowProfile(ApiProfile profile,bool rebuildPicker=true)
         {
@@ -183,8 +229,8 @@ namespace Pisces
                 catalogAttempted=false;
                 var picker=Part<ComboBox>("ProfilePicker");
                 if(rebuildPicker) {picker.ItemsSource=draft.Profiles.ToArray(); picker.SelectedItem=profile;}
-                Part<Button>("RemoveProfile").IsEnabled=profile!=null;
-                Part<StackPanel>("ProfileFields").Visibility=profile==null?Visibility.Collapsed:Visibility.Visible;
+                Part<DockPanel>("CurrentProfileRow").Visibility=profile==null?Visibility.Collapsed:Visibility.Visible;
+                UpdateServiceEditor();
                 Part<TextBlock>("NoProfiles").Visibility=profile==null?Visibility.Visible:Visibility.Collapsed;
                 if(profile==null)
                 {
@@ -315,7 +361,7 @@ namespace Pisces
         {
             if(catalogRequest!=null) {catalogRequest.Cancel(); catalogRequest=null;}
         }
-        void EndApiSettings() { CloseModelSearch(); CancelCatalog(); catalogs.Clear(); edited=null; draft=null; }
+        void EndApiSettings() { CloseModelSearch(); CancelCatalog(); catalogs.Clear(); edited=null; draft=null; choosingProvider=false;pendingProfile=previousProfile=null; }
         void MarkVerified(ApiProfile used)
         {
             var profile=preferences.Profiles.FirstOrDefault(p=>p.Route==used.Route);

@@ -93,7 +93,11 @@ namespace Pisces
             if(p.Kind=="词基"){var b=Word(p.Form);if(b.Gloss==null)b.Gloss=p.Hint;return b;}
             return new Term{Key=p.Kind+"|"+Normal(p.Form)+(p.Restricted?"|"+p.Hint:""),Text=p.Form,Gloss=p.Hint,Kind=p.Kind,Part=p};
         }
-        internal string Gloss(Term t){string value;return aiGloss.TryGetValue(t.Key,out value)?value:(t.Gloss??"");}
+        internal string Gloss(Term t){
+            string value;
+            if(aiGloss.TryGetValue(t.Key,out value))return value;
+            return t.Key==Start.Key && !String.IsNullOrWhiteSpace(Start.Gloss)?Start.Gloss:t.Gloss??"";
+        }
         void AddPair(Term a,Term b,string ab,string ba)
         {
             if(a.Key==b.Key)return;

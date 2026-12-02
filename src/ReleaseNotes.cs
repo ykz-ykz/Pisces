@@ -106,29 +106,31 @@ namespace Pisces
                 InlineNode(pending.Inlines,n);
             }
         }
-        void InlineChildren(InlineCollection dest,HtmlNode parent){foreach(var node in parent.ChildNodes)InlineNode(dest,node);}
-        void InlineNode(InlineCollection dest,HtmlNode n)
+        void InlineChildren(InlineCollection dest,HtmlNode parent,bool inLink=false){foreach(var node in parent.ChildNodes)InlineNode(dest,node,inLink);}
+        void InlineNode(InlineCollection dest,HtmlNode n,bool inLink=false)
         {
             if(Skip(n))return;
             if(n.Name=="#text"){dest.Add(new Run(Regex.Replace(Plain(n),@"\s+"," ")));return;}
             if(n.Name=="br"){dest.Add(new LineBreak());return;}
-            if(n.Name=="img"){dest.Add(new Run(n.GetAttributeValue("alt","图片")));return;}
+            if(n.Name=="img"){dest.Add(new Run(HtmlEntity.DeEntitize(n.GetAttributeValue("alt","图片"))));return;}
             if(n.Name=="input"){if(n.GetAttributeValue("type","")=="checkbox")dest.Add(n.Attributes["checked"]!=null?"☑ ":"☐ ");return;}
             Span span;
+            bool nextInLink=inLink;
             switch(n.Name){
                 case "strong":case "b":span=new Bold();break;
                 case "i":case "em":span=new Italic();break;
                 case "del":case "s":span=new Span {TextDecorations=TextDecorations.Strikethrough};break;
                 case "code":span=new Span {FontFamily=new FontFamily("Consolas"),Background=BrushesForNotes.Tint};break;
                 case "a":
-                    Uri url;string href=n.GetAttributeValue("href","");
-                    if(href.Length==0 || href.StartsWith("#") || !Uri.TryCreate(page,href,out url) || url.Scheme!="https" || url.UserInfo.Length!=0){InlineChildren(dest,n);return;}
+                    if(inLink){InlineChildren(dest,n,true);return;}
+                    Uri url;string href=HtmlEntity.DeEntitize(n.GetAttributeValue("href",""));
+                    if(href.Length==0 || href.StartsWith("#") || !Uri.TryCreate(page,href,out url) || url.Scheme!="https" || url.UserInfo.Length!=0){InlineChildren(dest,n,inLink);return;}
                     var link=new Hyperlink {NavigateUri=url,Foreground=BrushesForNotes.Purple,ToolTip=url.AbsoluteUri};
                     link.RequestNavigate+=delegate(object sender,System.Windows.Navigation.RequestNavigateEventArgs e){e.Handled=true;OpenLink(e.Uri);};
-                    span=link;break;
-                default:InlineChildren(dest,n);return;
+                    span=link;nextInLink=true;break;
+                default:InlineChildren(dest,n,inLink);return;
             }
-            dest.Add(span);InlineChildren(span.Inlines,n);
+            dest.Add(span);InlineChildren(span.Inlines,n,nextInLink);
         }
         internal static void OpenLink(Uri url)
         {

@@ -1,15 +1,16 @@
 using System;
 using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
 using System.Runtime.InteropServices;
 using System.Reflection;
 
 [assembly: AssemblyTitle("Pisces")]
 [assembly: AssemblyProduct("Pisces")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 ykz-ykz")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
-[assembly: AssemblyInformationalVersion("1.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyInformationalVersion("1.1.0")]
 
 namespace Pisces
 {
@@ -17,13 +18,15 @@ namespace Pisces
     {
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr FindWindow(string className, string title);
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+        static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string className,string title);
         [DllImport("user32.dll")]
         static extern bool AllowSetForegroundWindow(int processId);
 
-        static RegisteredWaitHandle Listen(EventWaitHandle signal, LensWindow window, bool settings)
+        static RegisteredWaitHandle Listen(EventWaitHandle signal, Dispatcher dispatcher,Resident resident,bool settings)
         {
             return ThreadPool.RegisterWaitForSingleObject(signal, delegate {
-                window.Dispatcher.BeginInvoke(new Action(delegate { window.RequestOpen(settings); }));
+                if(!dispatcher.HasShutdownStarted)dispatcher.BeginInvoke(new Action(delegate { resident.Open(settings); }));
             }, null, Timeout.Infinite, false);
         }
         [STAThread]
@@ -46,35 +49,32 @@ namespace Pisces
                 {
                     if(background)return;
                     var hwnd = FindWindow(null, LensWindow.Caption);
+                    if(hwnd==IntPtr.Zero)hwnd=FindWindowEx(new IntPtr(-3),IntPtr.Zero,null,"Pisces tray");
                     int processId;
                     if (hwnd != IntPtr.Zero && Native.GetWindowThreadProcessId(hwnd, out processId) != 0)
                         AllowSetForegroundWindow(processId);
                     (settings ? configure : open).Set();
                     return;
                 }
-                var app = new Application();
-                var window = new LensWindow();
-                window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(delegate {
-                    UpdateInstall.ConfirmStartup(args);
-                    window.CheckUpdates(false);
-                }));
-                var showListener = Listen(open, window, false);
-                var settingsListener = Listen(configure, window, true);
-                if (settings) configure.Set();
-                try
+                var dispatcher=Dispatcher.CurrentDispatcher;
+                using(var resident=new Resident(dispatcher,background))
                 {
-                    if(background)
+                    dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(delegate {
+                        UpdateInstall.ConfirmStartup(args);
+                        resident.CheckUpdates();
+                    }));
+                    var showListener=Listen(open,dispatcher,resident,false);
+                    var settingsListener=Listen(configure,dispatcher,resident,true);
+                    try
                     {
-                        app.MainWindow=window;
-                        new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
-                        app.Run();
+                        if(!background)resident.Open(settings);
+                        resident.Run();
                     }
-                    else app.Run(window);
-                }
-                finally
-                {
-                    showListener.Unregister(null);
-                    settingsListener.Unregister(null);
+                    finally
+                    {
+                        showListener.Unregister(null);
+                        settingsListener.Unregister(null);
+                    }
                 }
             }
         }

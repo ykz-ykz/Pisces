@@ -23,14 +23,14 @@ namespace Pisces
                 internal TextBlock Caption;
                 WordSurface.Highlight glow;
 
-                internal void Light(bool on)
+                internal void Light(bool on,bool motion)
                 {
                     if(on && glow==null)
                     {
                         glow=new WordSurface.Highlight(Caption){Range=new TextRange(Caption.ContentStart,Caption.ContentEnd)};
                         Ink.Children.Insert(0,glow);
                     }
-                    if(glow!=null)glow.Fade(on,false);
+                    if(glow!=null)glow.Fade(on,!motion,false);
                 }
             }
 
@@ -119,11 +119,11 @@ namespace Pisces
             void UpdatePreview()
             {
                 var active=hovered ?? (owner.keyboardNavigation ? focused : null);
-                if(lit!=active)
+                if(lit!=hovered)
                 {
-                    if(lit!=null)lit.Light(false);
-                    lit=active;
-                    if(lit!=null)lit.Light(true);
+                    if(lit!=null)lit.Light(false,owner.motion);
+                    lit=hovered;
+                    if(lit!=null)lit.Light(true,owner.motion);
                 }
                 bool actionFocused=idleAction!=null && idleAction.IsKeyboardFocused && owner.keyboardNavigation;
                 var next=pinned ?? (actionFocused ? null : active);
@@ -156,7 +156,17 @@ namespace Pisces
                 if(pinned!=null)pinned.Caption.TextDecorations=null;
                 pinned=pinned==next ? null : next;
                 UpdatePreview();
-                if(pinned==null){family.Visibility=Visibility.Collapsed;return;}
+                family.IsHitTestVisible=false;
+                if(pinned==null)
+                {
+                    if(!family.IsVisible || !owner.CanAnimateContent){family.Visibility=Visibility.Collapsed;return;}
+                    var fade=ContentTween(family.Opacity,0,95,EasingMode.EaseIn);
+                    fade.Completed+=delegate {
+                        if(version==request)family.Visibility=Visibility.Collapsed;
+                    };
+                    family.BeginAnimation(OpacityProperty,fade);
+                    return;
+                }
                 pinned.Caption.TextDecorations=TextDecorations.Underline;
                 // Keep the previous footprint during a switch, but retire its click targets immediately.
                 if(family.IsVisible)family.Visibility=Visibility.Hidden;
@@ -184,7 +194,9 @@ namespace Pisces
                     if(i%2==0)family.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
                     Grid.SetRow(link,i/2);Grid.SetColumn(link,i%2);family.Children.Add(link);
                 }
+                family.IsHitTestVisible=true;
                 family.Visibility=Visibility.Visible;
+                owner.RevealContent(family);
             }
         }
     }

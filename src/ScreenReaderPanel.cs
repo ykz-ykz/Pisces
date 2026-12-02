@@ -88,9 +88,9 @@ namespace Pisces
         internal void Configure(float dpiScale,string selectKey)
         {
             scale=dpiScale;shortcut=selectKey;
-            normal=new Font("Microsoft YaHei UI",10.5f,GraphicsUnit.Point);
-            small=new Font("Microsoft YaHei UI",9f,GraphicsUnit.Point);
-            strong=new Font("Microsoft YaHei UI",15*scale,FontStyle.Bold,GraphicsUnit.Pixel);
+            normal=new Font("Microsoft YaHei UI",14f*scale,GraphicsUnit.Pixel);
+            small=new Font("Microsoft YaHei UI",12f*scale,GraphicsUnit.Pixel);
+            strong=new Font("Microsoft YaHei UI",15f*scale,FontStyle.Bold,GraphicsUnit.Pixel);
             Font=small;body.Font=normal;
             LayoutCard();
         }
@@ -243,7 +243,14 @@ namespace Pisces
         }
         protected override void Dispose(bool disposing)
         {
-            if(disposing){tips.Dispose();}
+            if(disposing)
+            {
+                foreach(Control c in new Control[]{this,toggle,original,translated})
+                {
+                    if(c!=null && c.Region!=null){var r=c.Region;c.Region=null;r.Dispose();}
+                }
+                tips.Dispose();
+            }
             base.Dispose(disposing);
             if(disposing){if(normal!=null)normal.Dispose();if(small!=null)small.Dispose();if(strong!=null)strong.Dispose();}
         }

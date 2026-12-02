@@ -82,14 +82,18 @@ namespace Pisces
                     }
                     response.EnsureSuccessStatusCode();
                     using(var input=await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using(cancel.Register(input.Dispose))
                     using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true)){
                         var buf=new byte[65536];int n,last=-1;long bytes=0;
-                        while((n=await input.ReadAsync(buf,0,buf.Length,cancel).ConfigureAwait(false))>0){
-                            bytes+=n;if(bytes>asset.size)throw new InvalidDataException("安装包大小不匹配。");
-                            await output.WriteAsync(buf,0,n,cancel).ConfigureAwait(false);
-                            int percent=(int)(bytes*100/asset.size);
-                            if(progress!=null && last!=percent){progress.Report(percent);last=percent;}
-                        }
+                        try {
+                            while((n=await input.ReadAsync(buf,0,buf.Length,cancel).ConfigureAwait(false))>0){
+                                bytes+=n;if(bytes>asset.size)throw new InvalidDataException("安装包大小不匹配。");
+                                await output.WriteAsync(buf,0,n,cancel).ConfigureAwait(false);
+                                int percent=(int)(bytes*100/asset.size);
+                                if(progress!=null && last!=percent){progress.Report(percent);last=percent;}
+                            }
+                        } catch(ObjectDisposedException) { cancel.ThrowIfCancellationRequested(); throw; }
+                        catch(IOException) { cancel.ThrowIfCancellationRequested(); throw; }
                         if(bytes!=asset.size)throw new InvalidDataException("安装包下载不完整。");
                     }
                     return;

@@ -21,8 +21,9 @@ namespace Pisces
         {
             internal FamilyAtlas.Item Item;
             internal Button Button;
+            internal Grid Head;
             internal TextBlock Title,Meaning;
-            internal WordSurface.Highlight Highlight;
+            internal WordSurface.Highlight Glow;
             internal bool Lit;
             internal MatrixTransform Transform=new MatrixTransform();
             internal BlurEffect Blur;
@@ -32,7 +33,8 @@ namespace Pisces
             internal Size Size;
             internal Rect Box,LayoutBox;
             internal double Parallax;
-            internal Point Screen;
+            internal Point Screen,TitleCenter;
+            internal bool Arranged;
         }
         sealed class Wire
         {
@@ -71,7 +73,7 @@ namespace Pisces
         Gap[] gaps=new Gap[24];
         readonly SemaphoreSlim worker=new SemaphoreSlim(1,1);
         readonly Dictionary<string,Bookmark> bookmarks=new Dictionary<string,Bookmark>();
-        readonly DispatcherTimer dwell=new DispatcherTimer(DispatcherPriority.Input);
+        readonly DispatcherTimer centerHover=new DispatcherTimer(DispatcherPriority.Input);
         Actor dwelling,pressedWord;
         Point wordDown;
         long hoverSince;
@@ -106,10 +108,16 @@ namespace Pisces
                 lines.Width=ActualWidth;lines.Height=ActualHeight;
                 bool small=ActualWidth<335;
                 if(small!=narrow){narrow=small;if(IsLoaded){Request(null);return;}}
-                if(View!=null)Apply(View,null,false);
+                if(View!=null)Apply(View,null,IsVisible&&motion);
             };
-            dwell.Tick+=CompleteDwell;
-            IsVisibleChanged+=delegate{if(!IsVisible){Stop();ResetDwell();trackingPointer=false;}else if(View!=null)Wake();};
+            IsVisibleChanged+=delegate{if(!IsVisible){Stop();ResetDwell(true);foreach(var a in actors)Light(a,false,true);trackingPointer=false;}else if(View!=null)Wake();};
+            centerHover.Tick+=delegate {
+                centerHover.Stop();
+                if(dwelling==null || !IsVisible || !dwelling.Head.IsMouseOver || orbiting || Mouse.Captured!=null || Mouse.LeftButton==MouseButtonState.Pressed){ResetDwell();return;}
+                if(Armed(dwelling)){Light(dwelling,true);return;}
+                double ms=(Stopwatch.GetTimestamp()-hoverSince)*1000d/Stopwatch.Frequency;
+                centerHover.Interval=TimeSpan.FromMilliseconds(Math.Max(1,Math.Ceiling(WordSurface.HoverMilliseconds-ms)));centerHover.Start();
+            };
             MouseMove+=PointerMove;
             MouseLeave+=delegate{
                 if(!motion||!IsVisible)return;
@@ -270,9 +278,9 @@ namespace Pisces
                 TextWrapping=TextWrapping.Wrap,MaxHeight=48,TextTrimming=TextTrimming.CharacterEllipsis};
             var gloss=new TextBlock{Foreground=muted,FontSize=12.5,TextWrapping=TextWrapping.Wrap,TextTrimming=TextTrimming.CharacterEllipsis,
                 MaxHeight=42,TextAlignment=TextAlignment.Center,Margin=new Thickness(0,2,0,0)};
-            var head=new Grid();head.Children.Add(title);stack.Children.Add(head);stack.Children.Add(gloss);
-            var a=new Actor{Item=item,Title=title,Meaning=gloss};
-            a.Button=new Button{Content=stack,Template=template,Foreground=ink,Padding=new Thickness(3,2,3,2),Cursor=Cursors.Hand,
+            var head=new Grid{Background=Brushes.Transparent,HorizontalAlignment=HorizontalAlignment.Center};head.Children.Add(title);stack.Children.Add(head);stack.Children.Add(gloss);
+            var a=new Actor{Item=item,Head=head,Title=title,Meaning=gloss};
+            a.Button=new Button{Content=stack,Template=template,Foreground=ink,Padding=new Thickness(3,2,3,2),Cursor=item.Level==0 ? null : Cursors.Hand,
                 MinHeight=36,RenderTransform=a.Transform,Opacity=0};
             a.Button.Click+=delegate{
                 if(a.Exiting||disposed)return;
@@ -281,7 +289,7 @@ namespace Pisces
             };
             a.Button.PreviewMouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){
                 if(a.Item.Level!=0)return;
-                if(!Armed(a)){BeginOrbit(e);return;}
+                if(!Armed(a)||!a.Head.IsMouseOver){BeginOrbit(e);return;}
                 pressedWord=a;wordDown=e.GetPosition(this);
             };
             a.Button.PreviewMouseLeftButtonUp+=delegate(object sender,MouseButtonEventArgs e){
@@ -292,47 +300,41 @@ namespace Pisces
             };
             a.Button.LostMouseCapture+=delegate{if(pressedWord==a)pressedWord=null;};
             a.Button.MouseEnter+=delegate{Hover(a);};a.Button.MouseLeave+=delegate{Hover(a);};
-            title.MouseEnter+=delegate{Hover(a);};title.MouseLeave+=delegate{Hover(a);};
+            head.MouseEnter+=delegate{Hover(a);};head.MouseLeave+=delegate{Hover(a);};
             Children.Add(a.Button);actors.Add(a);byId.Add(item.Term.Key,a);return a;
         }
-        void Light(Actor a,bool on)
+        void Light(Actor a,bool on,bool immediate=false)
         {
-            if(a.Lit==on)return;
+            a.Button.Cursor=a.Item.Level!=0 || on ? Cursors.Hand : null;
+            if(a.Lit==on && !immediate)return;
             a.Lit=on;
-            if(on&&a.Highlight==null){
-                a.Highlight=new WordSurface.Highlight(a.Title){Range=new TextRange(a.Title.ContentStart,a.Title.ContentEnd)};
-                ((Grid)a.Title.Parent).Children.Insert(0,a.Highlight);
+            if(on && a.Glow==null){
+                a.Glow=new WordSurface.Highlight(a.Title){Range=new TextRange(a.Title.ContentStart,a.Title.ContentEnd)};
+                a.Head.Children.Insert(0,a.Glow);
             }
-            if(a.Highlight!=null)a.Highlight.Fade(on,!motion);
+            if(a.Glow!=null)a.Glow.Fade(on,immediate || !motion,a.Item.Level==0);
         }
         bool Armed(Actor a)
         {
-            return dwelling==a&&!a.Exiting&&IsVisible&&a.Title.IsMouseOver&&WordSurface.HoverReady(hoverSince);
+            return dwelling==a&&!a.Exiting&&IsVisible&&a.Head.IsMouseOver&&WordSurface.HoverReady(hoverSince);
         }
-        void ResetDwell()
+        void ResetDwell(bool immediate=false)
         {
-            dwell.Stop();if(dwelling!=null)Light(dwelling,false);
+            centerHover.Stop();if(dwelling!=null)Light(dwelling,false,immediate);
             dwelling=null;hoverSince=0;
-        }
-        void CompleteDwell(object sender,EventArgs e)
-        {
-            dwell.Stop();
-            if(dwelling==null||!IsVisible||!dwelling.Title.IsMouseOver||Mouse.Captured!=null||Mouse.LeftButton==MouseButtonState.Pressed){ResetDwell();return;}
-            if(Armed(dwelling)){Light(dwelling,true);return;}
-            double ms=(Stopwatch.GetTimestamp()-hoverSince)*1000d/Stopwatch.Frequency;
-            dwell.Interval=TimeSpan.FromMilliseconds(Math.Max(1,Math.Ceiling(WordSurface.HoverMilliseconds-ms)));dwell.Start();
         }
         void Hover(Actor a)
         {
             bool center=a.Item.Level==0;
-            bool over=!disposed&&!a.Exiting&&IsVisible&&(center?a.Title.IsMouseOver:a.Button.IsMouseOver);
-            if(dwelling==a&&(!over||!center))ResetDwell();
-            if(!center||!over){Light(a,over);return;}
-            if(dwelling==a)return;
-            Light(a,false);
-            if(orbiting||Mouse.LeftButton==MouseButtonState.Pressed)return;
+            bool over=!disposed && !a.Exiting && IsVisible && !orbiting && (center ? a.Head.IsMouseOver : a.Button.IsMouseOver);
+            if(dwelling==a && (!over || !center))ResetDwell();
+            if(!center || !over){Light(a,over);return;}
+            if(dwelling==a){if(Armed(a))Light(a,true);return;}
+            // Re-entering a fading center word starts a fresh dwell without reviving the old glow.
+            if(a.Lit)Light(a,false);else Light(a,false,true);
+            if(Mouse.LeftButton==MouseButtonState.Pressed)return;
             ResetDwell();dwelling=a;hoverSince=Stopwatch.GetTimestamp();
-            dwell.Interval=TimeSpan.FromMilliseconds(WordSurface.HoverMilliseconds);dwell.Start();
+            centerHover.Interval=TimeSpan.FromMilliseconds(WordSurface.HoverMilliseconds);centerHover.Start();
         }
         static string WireKey(string a,string b){return String.CompareOrdinal(a,b)<0?a+"\t"+b:b+"\t"+a;}
         void Apply(FamilyAtlas.View next,string selected,bool animate)
@@ -364,7 +366,8 @@ namespace Pisces
                 a.Meaning.Visibility=a.Meaning.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
                 a.Button.ToolTip=(item.Term.Text.Length>13||a.Meaning.Text.Length>16)?item.Term.Text+"  "+a.Meaning.Text:null;
                 AutomationProperties.SetName(a.Button,item.Term.Text+" "+a.Meaning.Text);
-                a.Button.MaxWidth=narrow?98:118;a.Button.Measure(new Size(a.Button.MaxWidth,double.PositiveInfinity));a.Size=a.Button.DesiredSize;
+                a.Button.MaxWidth=narrow?98:118;
+                if(fresh){a.Button.Measure(new Size(a.Button.MaxWidth,double.PositiveInfinity));a.Size=a.Button.DesiredSize;}
                 if(item.Parent!=null){
                     string key=WireKey(item.Parent,item.Term.Key);active.Add(key);Wire wire;
                     if(!wires.TryGetValue(key,out wire)){wire=new Wire{Reveal=now+.108+lag};wires.Add(key,wire);}
@@ -385,6 +388,38 @@ namespace Pisces
             }else Wake();
         }
         void Wake(){if(rendering||disposed||!IsVisible)return;previous=clock.Elapsed.TotalSeconds;lastPresentation=TimeSpan.MinValue;rendering=true;CompositionTarget.Rendering+=Tick;}
+        protected override Size ArrangeOverride(Size available)
+        {
+            var result=base.ArrangeOverride(available);
+            bool changed=false;
+            foreach(var a in actors){
+                var size=a.Button.RenderSize;
+                var title=a.Title.TranslatePoint(new Point(a.Title.ActualWidth/2,a.Title.ActualHeight/2),a.Button);
+                if(a.Arranged && a.Size==size && a.TitleCenter==title)continue;
+                if(a.Arranged && motion){
+                    // Keep the last painted title in place when its caption wraps or changes role.
+                    // Solve against the same viewport clamp used in AdvanceLayout.
+                    var anchor=a.Transform.Matrix.Transform(a.TitleCenter);
+                    double factor;
+                    var baseline=Project(a,Math.Cos(orbit.X),Math.Sin(orbit.X),Math.Cos(orbit.Y),Math.Sin(orbit.Y),out factor);
+                    double k=a.K*factor,hw=size.Width*k/2,hh=size.Height*k/2;
+                    a.Correction=new Vector(anchor.X-pointer.X*a.Parallax*ParallaxX-Clamp(baseline.X,hw+2,ActualWidth-hw-2)+hw-title.X*k,
+                        anchor.Y-pointer.Y*a.Parallax*ParallaxY-Clamp(baseline.Y,hh+2,ActualHeight-hh-2)+hh-title.Y*k);
+                }
+                a.Arranged=true;a.Size=size;a.TitleCenter=title;changed=true;
+            }
+            if(changed && View!=null && !disposed){
+                layoutPending=true;Step(clock.Elapsed.TotalSeconds,0,!motion);Wake();
+            }
+            return result;
+        }
+        Point Project(Actor a,double c,double s,double cp,double sp,out double factor)
+        {
+            double x=a.P.X+pan.X,y=a.P.Y+pan.Y,z=a.Z*c-x*s,depth=z*cp+y*sp;
+            factor=760/(760-depth);
+            a.Parallax=Clamp(depth/17,-MaxDepth,MaxDepth);
+            return new Point(ActualWidth*.5+(x*c+a.Z*s)*factor,ActualHeight*.5+(y*cp-z*sp)*factor);
+        }
         void Stop(){if(rendering){rendering=false;CompositionTarget.Rendering-=Tick;}}
         void Tick(object sender,EventArgs e){
             var present=(RenderingEventArgs)e;
@@ -419,7 +454,7 @@ namespace Pisces
                 moving=Advance(ref pointer,ref pointerV,pointerGoal,rate,Math.Min(dt,.70/speed),.00045);
             }
             bool layoutChanged=layoutPending;
-            if(layoutChanged)layoutPending=AdvanceLayout(now,dt,instant);
+            if(layoutChanged)layoutPending=AdvanceLayout(now,Math.Min(dt,.04),instant);
             if(layoutChanged||old!=pointer){
                 // Move the retained labels and line endpoints together. The camera never reflows text.
                 foreach(var a in drawn){
@@ -446,9 +481,8 @@ namespace Pisces
                 moving|=Advance(ref a.K,ref a.Kv,a.Scale,13.5,move,.0007);
                 moving|=Advance(ref a.A,ref a.Av,a.Exiting?0:1,a.Exiting?16:14,fade,.0007);
                 if(a.Exiting&&a.A<.003){Children.Remove(a.Button);actors.RemoveAt(i);byId.Remove(a.Item.Term.Key);continue;}
-                double x=a.P.X+pan.X,y=a.P.Y+pan.Y,z=a.Z*c-x*s,depth=z*cp+y*sp,factor=760/(760-depth);
-                a.Parallax=Clamp(depth/17,-MaxDepth,MaxDepth);
-                a.Screen=new Point(ActualWidth*.5+(x*c+a.Z*s)*factor,ActualHeight*.5+(y*cp-z*sp)*factor);
+                double factor;
+                a.Screen=Project(a,c,s,cp,sp,out factor);
                 a.Button.Opacity=Clamp(a.A,0,1);a.Button.IsHitTestVisible=a.Button.Focusable=!a.Exiting&&a.A>.25;
                 double blur=(1-a.A)*1.7;
                 if(blur>.08 && motion){if(a.Blur==null)a.Blur=new BlurEffect();a.Blur.Radius=blur;if(a.Button.Effect==null)a.Button.Effect=a.Blur;}

@@ -40,7 +40,7 @@ namespace Pisces
             public DeviceInput device;
             public Input(ushort vk,bool up)
             {
-                type=1; device=new DeviceInput {keyboard=new KeyboardInput {key=vk,flags=up?2u:0}};
+                type=1; device=new DeviceInput {keyboard=new KeyboardInput {key=vk,flags=(up?2u:0u)|(vk==0x2d?1u:0u)}};
             }
         }
         [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GuiInfo info);
@@ -180,7 +180,7 @@ namespace Pisces
                         }
                     }
                     if(!WaitForChange(saved.Sequence,500))return null;
-                    string selection=saved.TakeCopyAndRestore(owner,app,renderer);
+                    string selection=saved.TakeCopyAndRestore(owner,app,renderer,ClassName(window)=="ApplicationFrameWindow");
                     if(token.IsCancellationRequested || FocusIn(window)!=focus || !sameControl() || String.IsNullOrWhiteSpace(selection))return null;
                     if(selection.Length>SelectionCapture.MaxSelection)throw new ArgumentException("选区超过 4096 字符，请缩小选区。");
                     return new Reading { Selection=selection,Before="",After="",Anchor=cursor,SourceWindow=window };
@@ -238,13 +238,16 @@ namespace Pisces
                 }
                 finally {CloseClipboard();}
             }
-            internal string TakeCopyAndRestore(IntPtr owner,int app,int renderer)
+            internal string TakeCopyAndRestore(IntPtr owner,int app,int renderer,bool appFrameHost)
             {
                 if(!Open(owner,350))return null;
                 try
                 {
-                    int writer;Native.GetWindowThreadProcessId(GetClipboardOwner(),out writer);
-                    if(GetClipboardSequenceNumber()==Sequence || (writer!=app && writer!=renderer))return null;
+                    var clipOwner=GetClipboardOwner();
+                    int writer=0;
+                    if(clipOwner!=IntPtr.Zero)Native.GetWindowThreadProcessId(clipOwner,out writer);
+                    if(GetClipboardSequenceNumber()==Sequence ||
+                        (!appFrameHost && clipOwner!=IntPtr.Zero && writer!=app && writer!=renderer))return null;
                     // Holding the lock across verification, read and restore keeps
                     // another application's newer clipboard from being overwritten.
                     try {return ReadUnicode();}

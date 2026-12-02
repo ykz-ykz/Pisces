@@ -10,7 +10,7 @@ namespace Pisces
     {
         bool updatingRecent;
         int recentListRevision,recentItemRevision;
-        bool RecentOpen {get{return Part<Grid>("RecentPanel").Visibility==Visibility.Visible;}}
+        bool RecentOpen {get{return view!=null && Part<Grid>("RecentPanel").Visibility==Visibility.Visible;}}
 
         void OpenRecent()
         {

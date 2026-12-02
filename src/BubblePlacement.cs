@@ -45,6 +45,7 @@ namespace Pisces
         }
         Rectangle FaceBoundsAtSize(System.Windows.Size size)
         {
+            if(host==null || host.IsDisposed || host.CompositionTarget==null)return Rectangle.Empty;
             var scale=host.CompositionTarget.TransformToDevice;
             var area=Forms.Screen.FromPoint(manualOrigin ?? anchor).WorkingArea;
             var origin=PositionFor(WithMargin(size),area,scale);

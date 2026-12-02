@@ -43,7 +43,7 @@ namespace Pisces
                 var s=native.Value;
                 bool insideRun=(s.Start>0 && CanJoin(text,s.Start)) || (s.End<text.Length && CanJoin(text,s.End));
                 // Some providers report characters or an entire unspaced line as a "word".
-                bool singleScalar=Char.ConvertToUtf32(text,s.Start)>0xffff ? s.End-s.Start==2 : s.End-s.Start==1;
+                bool singleScalar=Char.IsSurrogatePair(text,s.Start) ? s.End-s.Start==2 : s.End-s.Start==1;
                 bool suspicious=(singleScalar && insideRun) || (ScriptLanguage(text,probe)!=null &&
                     (s.End-s.Start>12 || (!insideRun && s.End-s.Start>2)));
                 if(!suspicious) return left ? s.Start : s.End;
@@ -85,9 +85,11 @@ namespace Pisces
                 if(word.CompareEndpoints(side,range,side)*(left ? 1 : -1)>0 ||
                     word.CompareEndpoints(other,range,side)*(left ? 1 : -1)<=0) return null;
                 string raw=word.GetText(Lookaround+1);
-                if(raw.Length>Lookaround) return null;
+                if(raw==null || raw.Length>Lookaround) return null;
                 word.MoveEndpointByRange(other,range,side);
-                int extension=word.GetText(Lookaround+1).Length;
+                string ext=word.GetText(Lookaround+1);
+                if(ext==null) return null;
+                int extension=ext.Length;
                 return Validate(text,left ? boundary-extension : boundary+extension-raw.Length,raw,probe);
             }
             catch(InvalidOperationException) { return null; }
@@ -101,6 +103,7 @@ namespace Pisces
             while(hi>lo && Char.IsWhiteSpace(raw[hi-1])) hi--;
             int first=start+lo,last=start+hi;
             if(first<0 || last>text.Length || first>probe || last<=probe || hi-lo>Lookaround ||
+                Char.IsLowSurrogate(text[first]) || Char.IsHighSurrogate(text[last-1]) ||
                 String.CompareOrdinal(raw,lo,text,first,hi-lo)!=0) return null;
             bool asciiLetter=false,asianScript=false;
             for(int i=first;i<last;i++)

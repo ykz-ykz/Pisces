@@ -113,8 +113,9 @@ namespace Pisces
                 if(headers[i]!=IntPtr.Zero)Marshal.FreeHGlobal(headers[i]);
                 if(blocks[i]!=IntPtr.Zero)Marshal.FreeHGlobal(blocks[i]);
             }
-            if(device!=IntPtr.Zero)waveInClose(device);
-            available.Dispose();samples.Dispose();
+            bool closed=device==IntPtr.Zero || waveInClose(device)==0;
+            if(closed)available.Dispose();
+            samples.Dispose();
         }
     }
 
@@ -140,7 +141,7 @@ namespace Pisces
                 sum=squares=0;samplesInFrame=0;
                 frames++;
                 // Some microphones deliver digital zeroes before their real noise floor.
-                if(!calibrated && rms>12){noise=Math.Max(24,rms);calibrated=true;}
+                if(!calibrated && rms>12){noise=Math.Max(24,Math.Min(rms,320));calibrated=true;}
                 double threshold=Math.Max(HeardSpeech ? 45 : 65,noise*(HeardSpeech ? 1.65 : 2.3));
                 if(rms<=threshold)
                     noise=Math.Max(24,noise+(rms-noise)*(rms<noise ? .25 : .015));

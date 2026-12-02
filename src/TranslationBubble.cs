@@ -34,7 +34,8 @@ namespace Pisces
         Drawing.Point anchor;
         bool? aboveAnchor;
         Drawing.Point pressPoint, pressOrigin;
-        Drawing.Point? mouseDownPoint,pendingDragPoint;
+        Drawing.Point? mouseDownPoint,mouseUpPoint,pendingDragPoint;
+        int mouseDownTime,mouseUpTime;
         Drawing.Point? manualOrigin;
         Drawing.Rectangle dragMonitor, dragArea;
         bool pressed, dragging, dragFrames, openReaderOnRelease, previousTap;
@@ -61,7 +62,7 @@ namespace Pisces
         CancellationTokenSource lookup;
         Reading reading;
         string compactUsage;
-        bool expanded;
+        bool expanded,singleWordTitle;
         readonly TextBlock line, phonetic, meter;
         readonly BodyWidthRow meterRow;
         readonly Run translationRun=new Run(), phoneticRun=new Run();
@@ -119,7 +120,7 @@ namespace Pisces
             transparency=!SystemParameters.HighContrast && Convert.ToString(Microsoft.Win32.Registry.GetValue(
                 @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","EnableTransparency",1))!="0";
 
-            layout=new Grid { Background=Brushes.Transparent };
+            layout=new ReflowGrid(this,1) { Background=Brushes.Transparent };
             var text=new StackPanel { VerticalAlignment=VerticalAlignment.Center };
             var actions=new StackPanel { Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Top,
                 Margin=new Thickness(6,0,0,0) };
@@ -143,8 +144,8 @@ namespace Pisces
             text.Children.Add(loadingDots);
             line=Label(21);line.FontWeight=FontWeights.SemiBold;
             line.Inlines.Add(translationRun);
-            var translationWords=WrapWords(line);
-            translationWords.SelectableRun=translationRun;
+            translationWords=new WordSurface(line,()=>!closing && WordRequested!=null && translationToCopy!=null && !singleWordTitle,QueueWordClick);
+            translationWords.SelectableText=translationRun;
             translationWords.Margin=new Thickness(BubblePanel.InkBleed);
             translationText=new ScrollViewer { Template=scrollTemplate,Content=translationWords,MaxHeight=225,
                 VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled };
@@ -167,18 +168,13 @@ namespace Pisces
             speaker=Glyph("M0,0");speaker.Data=SpeakerShape;
             readAloud=IconButton(speaker,"朗读",inkOffsetY:-.375);
             readAloud.Width=22;readAloud.Height=20;
-            readAloud.Click+=async delegate {
-                var source=reading;
-                if(recording!=null)return;
-                string error=await this.speech.Toggle(source,this);
-                if(error!=null && source==reading && !closing)ActionNotice(error);
-            };
+            readAloud.Click+=async delegate {await PlayReference();};
             this.speech.Changed+=UpdateMenuActions;
             AddPractice();
             chevron=Glyph("M 1.6,4 L 6,8 L 10.4,4");
             dictionary=IconButton(chevron,"展开单词释义",inkOffsetY:-.625);
             dictionary.Visibility=Visibility.Collapsed;
-            dictionary.Click+=async delegate { await ToggleDictionary(); };
+            dictionary.Click+=async delegate { await ToggleDictionary(manualOpen:true); };
             dictionary.Width=20;dictionary.Height=20;
             cross=Glyph("M 2,2 L 10,10 M 10,2 L 2,10");
             close=IconButton(cross,"关闭浮层");
@@ -194,32 +190,55 @@ namespace Pisces
             body.MouseEnter+=delegate {TrackHover();};
             body.MouseLeave+=delegate {pointerInside=false;UpdateHoverActions();};
             PreviewKeyDown+=delegate(object sender,KeyEventArgs e) {
-                if(e.Key==Key.Tab){keyboardNavigation=true;UpdateHoverActions();}
+                if(e.Key==Key.Tab){keyboardNavigation=true;UpdateHoverActions();return;}
+                if(e.Key==Key.C && Keyboard.Modifiers==ModifierKeys.Control && !closing && !IsAtlas)
+                {
+                    string piece=ActiveSelectedText();
+                    string textToCopy=piece ?? translationToCopy;
+                    if(String.IsNullOrEmpty(textToCopy))return;
+                    string result=copy(textToCopy);
+                    SetMeter(piece!=null && result=="译文已复制" ? "已复制选中文字" : result,false);
+                    copyFeedback.Stop();copyFeedback.Start();
+                    e.Handled=true;
+                }
             };
             PreviewMouseDown+=delegate {keyboardNavigation=false;UpdateHoverActions();};
-            definitions=new Grid {Margin=new Thickness(BubblePanel.InkBleed)};
+            definitions=new ReflowGrid(this) {Margin=new Thickness(BubblePanel.InkBleed)};
             definitions.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
             definitions.ColumnDefinitions.Add(new ColumnDefinition());
             detailScroll=new ScrollViewer { Template=scrollTemplate, Content=definitions, MinWidth=148, MaxHeight=300, Margin=new Thickness(0,7,0,0),
                 VerticalScrollBarVisibility=ScrollBarVisibility.Auto, HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
                 Visibility=Visibility.Collapsed };
             detailScroll.ScrollChanged+=ClipScrollOverflow;
-            Grid.SetRow(detailScroll,1);Grid.SetColumnSpan(detailScroll,2);layout.Children.Add(detailScroll);
+            detailScroll.ScrollChanged+=delegate{
+                if(!closing && expanded && detailScroll.IsMouseOver && Mouse.Captured==null)
+                    Mouse.Synchronize();
+            };
+            Grid.SetRow(detailScroll,2);Grid.SetColumnSpan(detailScroll,2);layout.Children.Add(detailScroll);
             body.Children.Add(layout);
             wordClickTimer.Tick+=delegate {FinishWordClick(true);};
             body.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e) {
                 if(closing)return;
-                bool content=inputHost.ContainsFace(e.GetPosition(inputHost)) && !OnControl(e.OriginalSource as DependencyObject);
+                var hitPoint=ButtonPoint(e,mouseDownPoint,mouseDownTime);
+                var target=body.InputHitTest(hitPoint) as DependencyObject;
+                bool content=inputHost.ContainsFace(body.TranslatePoint(hitPoint,inputHost)) && !OnControl(target);
                 bool twice=content && previousTap && e.ClickCount==2;
                 previousTap=false;
                 FinishWordClick(!twice);
                 if(!content)return;
                 leftDownAt=Stopwatch.GetTimestamp();
-                var words=WordSurface.From(e.OriginalSource as DependencyObject);
+                var sense=SenseSurface.From(target);
+                if(sense!=null && (Keyboard.Modifiers & ModifierKeys.Alt)==0 && sense.Press(body.TranslatePoint(hitPoint,sense.Text)))
+                {
+                    if(selectedWords!=null){selectedWords.Reset();selectedWords=null;}
+                    e.Handled=true;
+                    return;
+                }
+                var words=WordSurface.From(target);
                 if (selectedWords!=null && selectedWords!=words) selectedWords.Reset();
                 selectedWords=words;
                 var press=WordSurface.PressResult.Background;
-                if(!twice && words!=null && WordRequested!=null && translationToCopy!=null)
+                if(!twice && words!=null && WordRequested!=null && translationToCopy!=null && (words!=translationWords || !singleWordTitle))
                     press=(Keyboard.Modifiers & ModifierKeys.Alt)==0 ? words.Press(e.GetPosition(words.Text)) : WordSurface.PressResult.DragWindow;
                 if(press==WordSurface.PressResult.SelectText)
                 {
@@ -240,6 +259,13 @@ namespace Pisces
             body.MouseMove += TrackPointer;
             body.LostMouseCapture += delegate { EndPointer(); };
             body.PreviewMouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e) {
+                var sense=Mouse.Captured as SenseSurface;
+                if(sense!=null && Window.GetWindow(sense)==this){
+                    var hitPoint=ButtonPoint(e,mouseUpPoint,mouseUpTime);
+                    bool over=SenseSurface.From(body.InputHitTest(hitPoint) as DependencyObject)==sense;
+                    sense.Finish(body.TranslatePoint(hitPoint,sense.Text),over);
+                    e.Handled=true;return;
+                }
                 if (!pressed) return;
                 if(e.StylusDevice!=null)MoveWithCursor(EventScreenPoint(e));
                 bool tap=!dragging && !closing && inputHost.ContainsFace(e.GetPosition(inputHost)) &&
@@ -291,6 +317,7 @@ namespace Pisces
                 if (!IsVisible)
                 {
                     CloseActions();
+                    ReleaseActionWindow();
                     inputHost.AcceptInput(false);
                     previousTap=false;FinishWordClick(false);
                     EndPointer();SetFrameClock(null);finish.StopGlint();
@@ -309,6 +336,7 @@ namespace Pisces
                 inputHost.Dispose();
                 if(backdropHandle!=IntPtr.Zero)BackdropSampler.UnregisterPopup(backdropHandle);
                 CloseActions();
+                ReleaseActionWindow();
                 this.speech.Changed-=UpdateMenuActions;
                 this.speech.StopFor(this);
                 closing=true;CancelLookup();EndPointer();SetFrameClock(null);copyFeedback.Stop();finish.StopGlint();
@@ -330,6 +358,30 @@ namespace Pisces
         WordSurface WrapWords(TextBlock text)
         {
             return new WordSurface(text,()=>!closing && WordRequested!=null && translationToCopy!=null,QueueWordClick);
+        }
+        static WordSurface FindHoveredWords(DependencyObject root)
+        {
+            if(root==null)return null;
+            var words=root as WordSurface;
+            if(words!=null)return words.SelectedText()!=null ? words : null;
+            int count=VisualTreeHelper.GetChildrenCount(root);
+            for(int i=0;i<count;i++)
+            {
+                var found=FindHoveredWords(VisualTreeHelper.GetChild(root,i));
+                if(found!=null)return found;
+            }
+            return null;
+        }
+        internal Reading ActiveWordSelection()
+        {
+            if(closing || !IsVisible || IsAtlas)return null;
+            var hit=selectedWords!=null && selectedWords.SelectedText()!=null ? selectedWords : FindHoveredWords(layout);
+            return hit==null ? null : hit.ActiveSelection();
+        }
+        string ActiveSelectedText()
+        {
+            var hit=selectedWords!=null && selectedWords.SelectedText()!=null ? selectedWords : FindHoveredWords(layout);
+            return hit==null ? null : hit.SelectedText();
         }
         void QueueWordClick(Reading word)
         {
@@ -374,16 +426,24 @@ namespace Pisces
             var point=PointToScreen(e.GetPosition(this));
             return new Drawing.Point((int)Math.Round(point.X),(int)Math.Round(point.Y));
         }
+        Point ButtonPoint(MouseButtonEventArgs e,Drawing.Point? packet,int timestamp)
+        {
+            if(e.StylusDevice==null && packet.HasValue && timestamp==e.Timestamp)
+                return body.PointFromScreen(new Point(packet.Value.X,packet.Value.Y));
+            return e.GetPosition(body);
+        }
         void DragMouseMessage(ref MSG message,ref bool handled)
         {
             if(message.hwnd!=backdropHandle || closing || handled)return;
             // MSG.pt is in screen pixels at the instant Windows recorded this packet.
             // A delayed release must never consult the cursor's later position.
             if(message.message==0x0201 || message.message==0x0203) // WM_LBUTTONDOWN / DBLCLK
-                mouseDownPoint=new Drawing.Point(message.pt_x,message.pt_y);
+            {
+                mouseDownPoint=new Drawing.Point(message.pt_x,message.pt_y);mouseDownTime=message.time;mouseUpPoint=null;
+            }
             else if(message.message==0x0202) // WM_LBUTTONUP
             {
-                mouseDownPoint=null;
+                mouseDownPoint=null;mouseUpPoint=new Drawing.Point(message.pt_x,message.pt_y);mouseUpTime=message.time;
                 if(!pressed)return;
                 pendingDragPoint=null;
                 MoveWithCursor(new Drawing.Point(message.pt_x,message.pt_y));
@@ -409,7 +469,7 @@ namespace Pisces
         }
         void MoveWithCursor(Drawing.Point cursor)
         {
-            if (host == null || host.IsDisposed || closing) return;
+            if (host == null || host.IsDisposed || host.CompositionTarget == null || closing) return;
             int dx = cursor.X - pressPoint.X, dy = cursor.Y - pressPoint.Y;
             var scale = host.CompositionTarget.TransformToDevice;
             if (!dragging)
@@ -562,6 +622,8 @@ namespace Pisces
             double t=InkMix(tone);
             primaryInk.Color=Blend(Color.FromRgb(22,22,22),Colors.White,t);
             secondaryInk.Color=Blend(Color.FromRgb(40,40,40),Color.FromRgb(246,246,246),t);
+            practiceRed.Color=Blend(Color.FromRgb(153,24,36),Color.FromRgb(255,154,158),t);
+            practiceAmber.Color=Blend(Color.FromRgb(111,76,0),Color.FromRgb(246,204,92),t);
             mutedInk.Color=IconInk(tone);
         }
         void Fallback()
@@ -620,7 +682,7 @@ namespace Pisces
         }
         void Place()
         {
-            if(host==null || host.IsDisposed || PresentationSource.FromVisual(this)==null)return;
+            if(host==null || host.IsDisposed || host.CompositionTarget==null || PresentationSource.FromVisual(this)==null)return;
             var area=Forms.Screen.FromPoint(manualOrigin ?? anchor).WorkingArea;
             var scale=host.CompositionTarget.TransformToDevice;
             var placed=PositionFor(new Size(ActualWidth,ActualHeight),area,scale);
@@ -632,7 +694,7 @@ namespace Pisces
         {
             var origin=new Point();
             var destination=new Point();
-            if(backing!=shown && host!=null && !host.IsDisposed)
+            if(backing!=shown && host!=null && !host.IsDisposed && host.CompositionTarget!=null)
             {
                 var scale=host.CompositionTarget.TransformToDevice;
                 var area=Forms.Screen.FromPoint(manualOrigin ?? anchor).WorkingArea;
@@ -699,13 +761,13 @@ namespace Pisces
             if(revealed && !pressed && !dragging && body.VisibleBounds.Size!=body.Target && !resizeTile.IsEmpty)return;
             if(revealed && !pressed && !dragging && glass!=null && steadyViewport==body.VisibleBounds &&
                 body.VisibleBounds.Size==body.Target)
-                glass.Poll(QuietBackdrop(Stopwatch.GetTimestamp()));
+                glass.Poll();
             else RefreshGlass();
         }
         bool QuietBackdrop(long now)
         {
             // Duplicate frames between video frames are normal. Keep the live cadence
-            // through short gaps, then park the magnifier between bounded idle probes.
+            // through short gaps, then switch to the shared idle timer.
             return stableFrames>=5 && now-lastMaterialChange>=Stopwatch.Frequency/8;
         }
         void RefreshGlass()
@@ -742,7 +804,7 @@ namespace Pisces
                 if(revealed)area=Drawing.Rectangle.Intersect(ShadowBounds(area),Forms.Screen.FromRectangle(area).Bounds);
             }
             steadyViewport=revealed && !tracking && visible.Size==body.Target ? visible : Rect.Empty;
-            glass.Request(requestedBounds,w,h,area,first && DesktopUncovered(requestedBounds),!tracking && QuietBackdrop(now),tracking,
+            glass.Request(requestedBounds,w,h,area,tracking,
                 revealed && visible.Size!=body.Target);
             // With an unavailable capture surface the translation must remain reachable.
             if(!revealed && Stopwatch.GetTimestamp()-firstFrameRequested>Stopwatch.Frequency*2)
@@ -779,22 +841,9 @@ namespace Pisces
             face.Inflate((int)Math.Ceiling(24*dpi.DpiScaleX),(int)Math.Ceiling(24*dpi.DpiScaleY));
             return face;
         }
-        bool DesktopUncovered(Drawing.Rectangle bounds)
-        {
-            // At this point our own body is still completely transparent. A sibling's
-            // shadow also belongs to Pisces, so leave overlapping captures to the filter.
-            foreach(Window window in Application.Current.Windows)
-            {
-                var other=window as TranslationBubble;
-                if(other==null || other==this || !other.IsVisible)continue;
-                var rect=other.ScreenBounds;
-                if(rect.IsEmpty)continue;
-                if(other.ShadowBounds(rect).IntersectsWith(bounds))return false;
-            }
-            return true;
-        }
         Drawing.Rectangle SurfacePixels()
         {
+            if(host==null || host.IsDisposed || host.CompositionTarget==null)return Drawing.Rectangle.Empty;
             var start=new Drawing.Point();
             if(!ClientToScreen(host.Handle,ref start))return Drawing.Rectangle.Empty;
             // The entry/exit scale belongs to the presented scene. Sample the footprint
@@ -828,9 +877,12 @@ namespace Pisces
                 return;
             }
             lastGlassFrame=Stopwatch.GetTimestamp();
-            bool resized=glassImage==null || glassImage.PixelWidth<w || glassImage.PixelHeight<h;
-            if(resized)glassImage=new WriteableBitmap(Math.Max(w,(int)body.MaxWidth),
-                Math.Max(h,(int)Math.Ceiling(Math.Max(body.Target.Height,BubblePanel.ReservedHeight))),96,96,PixelFormats.Pbgra32,null);
+            // Allocate for the end of the current animation, rather than a maximally expanded dictionary.
+            int targetW=(Math.Max(w,(int)Math.Ceiling(body.Target.Width))+31)/32*32;
+            int targetH=(Math.Max(h,(int)Math.Ceiling(body.Target.Height))+31)/32*32;
+            bool resized=glassImage==null || glassImage.PixelWidth<w || glassImage.PixelHeight<h ||
+                (body.VisibleBounds.Size==body.Target && (long)glassImage.PixelWidth*glassImage.PixelHeight>4L*targetW*targetH);
+            if(resized)glassImage=new WriteableBitmap(targetW,targetH,96,96,PixelFormats.Pbgra32,null);
             if(changed || resized || needsUpload)
             {
                 bool tryUpload=dragFrames && !resized;
@@ -891,6 +943,7 @@ namespace Pisces
         void CancelLookup()
         {
             CancelMorph();
+            CancelExample();
             var operation=lookup;
             lookup=null;
             if(operation!=null) operation.Cancel();
@@ -898,10 +951,21 @@ namespace Pisces
         void SetExpanded(bool value)
         {
             CancelMorph();
+            CancelExample();
             morphPanel=null;
+            bool changed=expanded!=value;
             expanded=value;
             chevron.RenderTransformOrigin=new Point(.5,.5);
-            chevron.RenderTransform=value ? new RotateTransform(180) : Transform.Identity;
+            var turn=chevron.RenderTransform as RotateTransform;
+            if(turn==null)chevron.RenderTransform=turn=new RotateTransform();
+            if(changed)
+            {
+                double from=turn.Angle,to=value ? 180 : 0;
+                turn.BeginAnimation(RotateTransform.AngleProperty,null);
+                turn.Angle=to;
+                if(dictionary.IsVisible && CanAnimateContent)
+                    turn.BeginAnimation(RotateTransform.AngleProperty,ContentTween(from,to,150,EasingMode.EaseOut));
+            }
             string name=value ? "收起单词释义" : "展开单词释义";
             dictionary.ToolTip=name;
             System.Windows.Automation.AutomationProperties.SetName(dictionary,name);
@@ -966,8 +1030,10 @@ namespace Pisces
         }
         void UpdateHoverActions()
         {
-            FadeAction(readAloud,reading!=null && speech.Current==reading);
-            FadeAction(moreButton,recording!=null || (actionMenu!=null && actionMenu.IsOpen));
+            bool menuOpen=actionMenu!=null && actionMenu.IsOpen;
+            FadeAction(readAloud,menuOpen || (compactStatus!=null && compactStatus.Visibility==Visibility.Visible) ||
+                (reading!=null && speech.Current==reading));
+            FadeAction(moreButton,recording!=null || menuOpen);
         }
         void FadeAction(Button button,bool active)
         {
@@ -981,7 +1047,7 @@ namespace Pisces
                 button.BeginAnimation(OpacityProperty,new DoubleAnimation(from,to,TimeSpan.FromMilliseconds(120)){
                     EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut},FillBehavior=FillBehavior.Stop});
         }
-        async Task ToggleDictionary(bool more=false)
+        async Task ToggleDictionary(bool more=false,bool manualOpen=false)
         {
             var source=reading;
             if (closing || source==null || source.DictionaryWord==null) return;
@@ -1002,19 +1068,29 @@ namespace Pisces
                     var entry=await request;
                     if (lookup!=operation || closing) return;
                     if(more)SetExpanded(true);
-                    var plain=new StringBuilder().AppendLine(word).AppendLine(entry.ipa);
-                    foreach(var group in entry.senses.GroupBy(s=>s.pos,StringComparer.OrdinalIgnoreCase))
-                        AddSenses(plain,group);
-                    OfferMorphology(source,word);
+                    var plain=new StringBuilder().AppendLine(word);
+                    string headerIpa=AddDictionaryReadings(source,entry,plain);
+                    var flows=entry.senses.GroupBy(s=>s.pos,StringComparer.OrdinalIgnoreCase)
+                        .Select(group=>AddSenses(plain,group)).ToList();
+                    double partWidth=0;
+                    foreach(var flow in flows)
+                    {
+                        flow.Part.Measure(new Size(Double.PositiveInfinity,Double.PositiveInfinity));
+                        partWidth=Math.Max(partWidth,flow.Part.DesiredSize.Width);
+                    }
+                    foreach(var flow in flows)flow.PartWidth=partWidth;
+                    OfferMorphology(source,word,manualOpen);
                     if(local)OfferFullDefinition();
                     var area=Forms.Screen.FromPoint(manualOrigin ?? anchor).WorkingArea;
-                    double scale=host.CompositionTarget.TransformToDevice.M22;
+                    double scale=host!=null && !host.IsDisposed && host.CompositionTarget!=null
+                        ? host.CompositionTarget.TransformToDevice.M22 : VisualTreeHelper.GetDpi(this).DpiScaleY;
                     detailScroll.MaxHeight=Math.Min(320,Math.Max(80,area.Height/scale-180));
                     detailScroll.Visibility=Visibility.Visible;
+                    RevealContent(detailScroll);
                     detailScroll.ScrollToTop();
                     string usage=local || ReferenceEquals(cached,entry)
                         ? Gemini.Usage.LocalReuse(entry.Tokens==null?null:entry.Tokens.ModelId) : entry.Tokens.Label(true);
-                    ShowText(word,entry.ipa,usage,true);
+                    ShowText(word,headerIpa,usage,true);
                     line.ToolTip=null;
                     translationToCopy=plain.ToString().TrimEnd();
                 }
@@ -1027,9 +1103,11 @@ namespace Pisces
                     if(source.SecondLanguage=="en")
                     {
                         SetExpanded(true);
+                        string headerIpa=AddDictionaryReadings(source,null,null);
                         OfferMorphology(source,word);OfferFullDefinition();
                         detailScroll.Visibility=Visibility.Visible;
-                        ShowText(word,source.Result.ipa,null,true,notice:reason+" 可点更多释义重试。");
+                        RevealContent(detailScroll);
+                        ShowText(word,headerIpa,null,true,notice:reason+" 可点更多释义重试。");
                         return;
                     }
                     SetExpanded(false);
@@ -1038,19 +1116,44 @@ namespace Pisces
                 finally { if(lookup==operation)lookup=null; }
             }
         }
-        void AddSenses(StringBuilder plain,IGrouping<string,DictionarySense> group)
+        string AddDictionaryReadings(Reading source,DictionaryEntry entry,StringBuilder plain)
+        {
+            var variants=source.Result.DictionaryReadings();
+            string first=entry==null ? source.Result.ipa : entry.ipa;
+            if(variants==null)
+            {
+                if(plain!=null)plain.AppendLine(source.SecondLanguage=="en" ? Pronunciation.EnglishDisplay(first) : first);
+                return first;
+            }
+            for(int i=0;i<variants.Length;i++)
+            {
+                string label=Pronunciation.FormLabel(source.DictionaryWord,variants[i],source.FirstLanguage);
+                if(label==null && entry!=null)entry.ReadingLabels.TryGetValue(variants[i],out label);
+                string value=Pronunciation.EnglishDisplay(variants[i])+(label==null ? "" : "  "+label);
+                if(plain!=null)plain.AppendLine(value);
+                if(i==0){first=value;continue;}
+                var other=Label(14);
+                other.FontFamily=phonetic.FontFamily;
+                other.Foreground=phonetic.Foreground;
+                other.Text=value;
+                int row=definitions.RowDefinitions.Count;
+                definitions.RowDefinitions.Add(new RowDefinition {Height=GridLength.Auto});
+                Grid.SetRow(other,row);Grid.SetColumnSpan(other,2);definitions.Children.Add(other);
+            }
+            return first;
+        }
+        SenseFlow AddSenses(StringBuilder plain,IGrouping<string,DictionarySense> group)
         {
             int row=definitions.RowDefinitions.Count;
             definitions.RowDefinitions.Add(new RowDefinition { Height=GridLength.Auto });
             double space=row==0 ? 0 : 7;
             var part=Label(13);
-            // An Auto column measures its children without a width constraint.
-            // Bound the label itself so a long inflection note wraps during measurement.
+            // Long inflection notes wrap within the shared part-of-speech column.
             part.MaxWidth=72;
             part.VerticalAlignment=VerticalAlignment.Top;
             part.HorizontalAlignment=HorizontalAlignment.Left;
             part.Foreground=phonetic.Foreground;
-            part.Margin=new Thickness(1,space+2,12,0);
+            part.Margin=new Thickness(1,2,12,0);
             int note=group.Key.IndexOfAny(new[]{'(','（'});
             if(note>0)
             {
@@ -1063,21 +1166,25 @@ namespace Pisces
                 part.FontStyle=FontStyles.Italic;
                 part.Text=group.Key;
             }
-            var label=WrapWords(part);
-            Grid.SetRow(label,row);
-            definitions.Children.Add(label);
-            var glosses=Label(15);
-            glosses.Margin=new Thickness(0,space,2,1);
-            glosses.LineHeight=22;
-            foreach(var sense in group)
+            StackPanel exampleContent;
+            var drawer=CreateExampleDrawer(out exampleContent);
+            var flow=new SenseFlow(this,drawer,part) { Margin=new Thickness(0,space,2,1) };
+            Grid.SetRow(flow,row);Grid.SetColumnSpan(flow,2);
+            definitions.Children.Add(flow);
+            var meanings=group.SelectMany(sense=>SplitSenseMeanings(sense.meaning)).ToList();
+            for(int i=0;i<meanings.Count;i++)
             {
-                if(glosses.Inlines.Count>0) glosses.Inlines.Add(new LineBreak());
-                glosses.Inlines.Add(new Run(sense.meaning));
+                var glosses=Label(15);
+                glosses.LineHeight=22;
+                var run=new Run(meanings[i]);
+                glosses.Inlines.Add(run);
+                if(i+1<meanings.Count)glosses.Inlines.Add(new Run("；"));
+                var surface=new SenseSurface(glosses,motion,()=>!closing && expanded && GenerateExample!=null && translationToCopy!=null,ToggleSenseExample);
+                surface.AddItem(new SenseItem { Run=run, Pos=group.Key, Meaning=meanings[i], Drawer=drawer, Content=exampleContent, Surface=surface });
+                flow.Children.Add(surface);
             }
-            var meanings=WrapWords(glosses);
-            Grid.SetRow(meanings,row); Grid.SetColumn(meanings,1);
-            definitions.Children.Add(meanings);
             plain.Append(group.Key).Append("  ").AppendLine(String.Join("；",group.Select(s=>s.meaning)));
+            return flow;
         }
         internal void SetShowTokenUsage(bool value)
         {
@@ -1132,20 +1239,17 @@ namespace Pisces
                 Orientation=Orientation.Horizontal;
                 slot=new InlineUIContainer(this){BaselineAlignment=BaselineAlignment.Baseline};
             }
-            internal static void Place(Button button,InlineActions row,int order)
+            internal static void Place(FrameworkElement child,InlineActions row,int order)
             {
-                var previous=button.Parent as InlineActions;
+                var previous=child.Parent as InlineActions;
                 if(previous==row)return;
-                if(previous!=null)previous.Children.Remove(button);
-                if(row!=null)row.Children.Insert(Math.Min(order,row.Children.Count),button);
+                if(previous!=null)previous.Children.Remove(child);
+                if(row!=null)row.Children.Insert(Math.Min(order,row.Children.Count),child);
             }
-            internal void SetText(TextBlock label,Run run,string value)
+            internal void Fit(TextBlock label,string text)
             {
-                string text=value??"";
-                // Anchor to visible text even when a copied paragraph ends with a line break.
-                run.Text=Children.Count==0 ? text : text.TrimEnd();
-                var buttons=Children.Cast<Button>();
-                Width=buttons.Sum(b=>b.Width);
+                var items=Children.Cast<FrameworkElement>();
+                Width=items.Sum(b=>b.Width);
                 // Reserve the buttons' width once. A zero-advance inline stays with the last
                 // glyph, while its actual buttons still render and receive input in that space.
                 label.Padding=new Thickness(0,0,Width,0);
@@ -1158,7 +1262,7 @@ namespace Pisces
                 var type=new Typeface(label.FontFamily,label.FontStyle,label.FontWeight,label.FontStretch);
                 double size=label.FontSize,center=(type.XHeight+type.CapsHeight)*size/4;
                 string sample="x";
-                for(int i=run.Text.Length-1;i>=0;i--)
+                for(int i=text.Length-1;i>=0;i--)
                 {
                     if(i>0 && Char.IsSurrogatePair(text,i-1))i--;
                     if(!Char.IsLetterOrDigit(text,i))continue;
@@ -1169,15 +1273,34 @@ namespace Pisces
                 var ink=glyph.BuildGeometry(new Point()).Bounds;
                 double rise=ink.IsEmpty ? center : glyph.Baseline-ink.Y-ink.Height/2;
                 double drift=Math.Max(-size*.045,Math.Min(size*.045,(rise-center)*.45));
-                Height=buttons.Max(b=>b.Height);
+                Height=items.Max(b=>b.Height);
                 TextBlock.SetBaselineOffset(this,Height/2+center+drift);
                 if(slot.Parent==null)label.Inlines.Add(slot);
             }
+        }
+        void PlaceSummaryActions()
+        {
+            bool word=dictionary.Visibility==Visibility.Visible;
+            bool status=compactPractice && compactStatus.Visibility==Visibility.Visible;
+            bool hasIpa=phonetic.Visibility==Visibility.Visible;
+            var row=status || (hasIpa && (word || compactPractice)) ? phoneticActions : lineActions;
+            InlineActions.Place(dictionary,word ? lineActions : null,0);
+            InlineActions.Place(readAloud,readAloud.Visibility==Visibility.Visible ? row : null,row==lineActions && word ? 1 : 0);
+            InlineActions.Place(compactStatus,status ? phoneticActions : null,2);
+            lineActions.Fit(line,translationRun.Text);
+            phoneticActions.Fit(phonetic,phoneticRun.Text);
+        }
+        bool IsSingleWordTitle(Reading source,string titleText)
+        {
+            if(source==null || source.Image!=null)return false;
+            bool studyLanguage=expanded || (source.Result!=null && source.Result.direction==source.FirstLanguage+"-"+source.SecondLanguage);
+            return LanguageRouting.IsSingleWord(titleText,studyLanguage ? source.SecondLanguage : source.FirstLanguage);
         }
         void ShowText(string text, string ipa, string usage, bool translated,bool waiting=false,string notice=null)
         {
             if(closing)return;
             CloseActions();
+            RestorePracticeText();
             previousTap=false;FinishWordClick(false);
             if(waiting!=(loadingDots.Visibility==Visibility.Visible))
             {
@@ -1190,6 +1313,7 @@ namespace Pisces
             }
             copyFeedback.Stop();
             translationToCopy = translated ? text : null;
+            singleWordTitle = translated && IsSingleWordTitle(reading,text);
             if(selectedWords!=null){selectedWords.Reset();selectedWords=null;}
             ((WordSurface)translationText.Content).Reset();
             line.ToolTip=null;
@@ -1197,14 +1321,13 @@ namespace Pisces
             meterNotice=notice;
             bool hasIpa=!String.IsNullOrWhiteSpace(ipa);
             phonetic.Visibility=hasIpa?Visibility.Visible:Visibility.Collapsed;
-            bool word=dictionary.Visibility==Visibility.Visible;
-            InlineActions.Place(dictionary,word ? lineActions : null,0);
-            var actionRow=word && hasIpa ? phoneticActions : lineActions;
             moreButton.Visibility=waiting ? Visibility.Collapsed : Visibility.Visible;
             UpdateMenuActions();
-            InlineActions.Place(readAloud,readAloud.Visibility==Visibility.Visible ? actionRow : null,1);
-            lineActions.SetText(line,translationRun,text);
-            phoneticActions.SetText(phonetic,phoneticRun,ipa);
+            translationRun.Text=text??"";
+            phoneticRun.Text=(reading!=null && reading.SecondLanguage=="en" ? Pronunciation.EnglishDisplay(ipa) : ipa)??"";
+            PlaceSummaryActions();
+            if(lineActions.Children.Count>0)translationRun.Text=translationRun.Text.TrimEnd();
+            if(practiceText!=null && (lastScore!=null || practiceJob!=null))RenderPracticeText(lastScore);
             TrackHover();
             UpdateHoverActions();
             RefreshMeter();
@@ -1240,6 +1363,9 @@ namespace Pisces
         void StartExit()
         {
             CloseActions();
+            previousTap=false;FinishWordClick(false);
+            EndPointer();
+            if(body.IsMouseCaptured)body.ReleaseMouseCapture();
             inputHost.AcceptInput(false);
             SetFrameClock(null);finish.StopGlint();
             if(!motion || !revealed){FinishExit();return;}

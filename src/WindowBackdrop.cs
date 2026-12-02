@@ -2,14 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace Pisces
 {
-    // When the display driver stops supplying magnifier pixels, assemble the covered
-    // desktop in z order from the backing stores of its visible top-level windows.
+    // Assemble just the region behind the glass in desktop z order.
     // No popup is hidden and a moving popup can never feed its pixels back into the lens.
     internal sealed class WindowBackdrop
     {
@@ -21,11 +19,63 @@ namespace Pisces
         }
         sealed class Frame
         {
-            public Size size;
-            public int[] pixels,spare;
-            public bool pending;
+            public Size size,extent;
+            public Surface pixels,spare;
+            public bool pending,retired;
             public long lastUse,nextCapture;
             public List<Interest> waiting;
+        }
+        // Print into a reusable native DIB. GDI+ GetHdc on a managed bitmap stages
+        // the entire window twice, even when the glass only needs a few scanlines.
+        sealed class Surface : IDisposable
+        {
+            [StructLayout(LayoutKind.Sequential)]
+            struct Header {
+                public uint bytes;public int width,height;public ushort planes,depth;
+                public uint compression,imageSize;public int xResolution,yResolution;public uint used,important;
+            }
+            [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc,ref Header info,uint usage,out IntPtr bits,IntPtr section,uint offset);
+            [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+            [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+            [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+            [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+            [DllImport("gdi32.dll")] static extern bool GdiFlush();
+            [DllImport("msvcrt.dll",CallingConvention=CallingConvention.Cdecl)] static extern int memcmp(IntPtr a,IntPtr b,UIntPtr count);
+            IntPtr bitmap,bits;
+            internal readonly Size Size;
+            public Surface(Size size)
+            {
+                Size=size;
+                var header=new Header{bytes=40,width=size.Width,height=-size.Height,planes=1,depth=32};
+                bitmap=CreateDIBSection(IntPtr.Zero,ref header,0,out bits,IntPtr.Zero,0);
+            }
+            public bool Capture(IntPtr window)
+            {
+                if(bitmap==IntPtr.Zero || bits==IntPtr.Zero)return false;
+                var dc=CreateCompatibleDC(IntPtr.Zero);
+                if(dc==IntPtr.Zero)return false;
+                try{
+                    var previous=SelectObject(dc,bitmap);
+                    if(previous==IntPtr.Zero || previous==new IntPtr(-1))return false;
+                    try{return PrintWindow(window,dc,2) && GdiFlush();}
+                    finally{SelectObject(dc,previous);}
+                }finally{DeleteDC(dc);}
+            }
+            public void Copy(int offset,int[] target,int start,int count)
+            {
+                Marshal.Copy(IntPtr.Add(bits,offset*4),target,start,count);
+            }
+            public bool Covers(Rectangle region){return Size.Width>=region.Right && Size.Height>=region.Bottom;}
+            public bool Changed(Surface other,Rectangle region)
+            {
+                if(!Covers(region) || !other.Covers(region))return true;
+                for(int y=region.Top;y<region.Bottom;y++){
+                    int offset=(y*Size.Width+region.Left)*4,otherOffset=(y*other.Size.Width+region.Left)*4;
+                    if(memcmp(IntPtr.Add(bits,offset),IntPtr.Add(other.bits,otherOffset),(UIntPtr)(uint)(region.Width*4))!=0)return true;
+                }
+                return false;
+            }
+            public void Dispose(){if(bitmap!=IntPtr.Zero){DeleteObject(bitmap);bitmap=IntPtr.Zero;}}
         }
         sealed class Interest
         {
@@ -52,9 +102,18 @@ namespace Pisces
         const long MaxWindowPixels=16777216;
         const long MaxCachedPixels=25165824;
 
-        public void Reset() {frames.Clear();}
+        static void Retire(Frame frame)
+        {
+            lock(frame){
+                frame.retired=true;
+                if(frame.pixels!=null)frame.pixels.Dispose();
+                if(frame.spare!=null)frame.spare.Dispose();
+                frame.pixels=frame.spare=null;
+            }
+        }
+        public void Reset() {foreach(var frame in frames.Values)Retire(frame);frames.Clear();}
 
-        public bool Read(Rectangle area,HashSet<IntPtr> exclude,int[] target,WeakReference<Action> listener=null,bool cachedOnly=false)
+        public bool Read(Rectangle area,HashSet<IntPtr> exclude,IntPtr owner,int[] target,WeakReference<Action> listener=null,bool cachedOnly=false)
         {
             long now=Stopwatch.GetTimestamp();
             Trim(now);
@@ -63,13 +122,13 @@ namespace Pisces
             EnumWindows(delegate(IntPtr window,IntPtr unused) {
                 Rect rect,visible;
                 int cloaked;
-                if(exclude.Contains(window) || !IsWindowVisible(window) || IsIconic(window) ||
+                if(window==owner || exclude.Contains(window) || !IsWindowVisible(window) || IsIconic(window) ||
                     !GetWindowRect(window,out rect) || !area.IntersectsWith(rect.Bounds) ||
                     (GetCloaked(window,14,out cloaked,4)==0 && cloaked!=0))return true;
                 Rectangle bounds=rect.Bounds;
                 Rectangle face=GetFrameBounds(window,9,out visible,16)==0 && !visible.Bounds.IsEmpty
                     ? Rectangle.Intersect(bounds,visible.Bounds) : bounds;
-                int[] frame=null;
+                Surface frame=null;
                 bool requested=false;
                 for(int i=uncovered.Count-1;i>=0;i--)
                 {
@@ -85,7 +144,7 @@ namespace Pisces
                     }
                     if(frame==null)complete=false;
                     else for(int y=piece.Top;y<piece.Bottom;y++)
-                        Array.Copy(frame,(y-bounds.Top)*bounds.Width+piece.Left-bounds.Left,
+                        frame.Copy((y-bounds.Top)*frame.Size.Width+piece.Left-bounds.Left,
                             target,(y-area.Top)*area.Width+piece.Left-area.Left,piece.Width);
                     uncovered.RemoveAt(i);
                     if(region.Top<piece.Top)uncovered.Add(Rectangle.FromLTRB(region.Left,region.Top,region.Right,piece.Top));
@@ -97,27 +156,40 @@ namespace Pisces
             },IntPtr.Zero);
             return complete && uncovered.Count==0;
         }
-        int[] GetFrame(IntPtr window,Size size,Rectangle region,long now,WeakReference<Action> listener,bool cachedOnly)
+        Surface GetFrame(IntPtr window,Size size,Rectangle region,long now,WeakReference<Action> listener,bool cachedOnly)
         {
             if((long)size.Width*size.Height>MaxWindowPixels)return null;
             Frame frame;
             if(!frames.TryGetValue(window,out frame) || frame.size!=size)
             {
                 if(cachedOnly)return null;
+                if(frame!=null)Retire(frame);
                 frames[window]=frame=new Frame { size=size };
             }
             frame.lastUse=now;
             lock(frame)
             {
-                if(cachedOnly)return frame.pixels;
+                var ready=frame.pixels!=null && frame.pixels.Covers(region) ? frame.pixels : null;
+                if(cachedOnly)return ready;
+                // PrintWindow uses window-local coordinates. Keep the origin fixed and grow
+                // the backing store in blocks only as far as a requested region actually reaches.
+                frame.extent=new Size(Math.Max(frame.extent.Width,Math.Min(size.Width,(region.Right+127)/128*128)),
+                    Math.Max(frame.extent.Height,Math.Min(size.Height,(region.Bottom+127)/128*128)));
                 if(!frame.pending && now>=frame.nextCapture && ReservePrint(window))
                 {
                     frame.pending=true;
                     var buffer=frame.spare;
+                    var extent=frame.extent;
                     frame.spare=null;
                     ThreadPool.QueueUserWorkItem(delegate {
-                        int[] captured=null;
-                        try {if(!IsHungAppWindow(window))captured=Print(window,size,buffer);}
+                        Surface captured=null;
+                        try {
+                            if(!IsHungAppWindow(window)){
+                                if(buffer!=null && buffer.Size!=extent){buffer.Dispose();buffer=null;}
+                                if(buffer==null)buffer=new Surface(extent);
+                                if(buffer.Capture(window))captured=buffer;
+                            }
+                        }
                         catch(ExternalException) {}
                         catch(ArgumentException) {}
                         catch(OutOfMemoryException) {}
@@ -128,17 +200,25 @@ namespace Pisces
                             {
                                 waiting=frame.waiting;
                                 frame.waiting=null;
-                                if(captured!=null)
+                                bool changed=false;
+                                if(frame.retired){
+                                    if(buffer!=null)buffer.Dispose();
+                                    waiting=null;
+                                }else if(captured!=null)
                                 {
-                                    if(waiting!=null && frame.pixels!=null)
-                                        foreach(var interest in waiting)
-                                            if(!Changed(frame.pixels,captured,size.Width,interest.region))interest.listener=null;
+                                    if(waiting!=null && frame.pixels!=null){
+                                        foreach(var interest in waiting){
+                                            if(!frame.pixels.Changed(captured,interest.region))interest.listener=null;
+                                            else changed=true;
+                                        }
+                                    }
                                     frame.spare=frame.pixels;
                                     frame.pixels=captured;
                                 }
-                                else frame.spare=buffer;
+                                else if(buffer!=null)buffer.Dispose();
                                 frame.pending=false;
-                                frame.nextCapture=captured==null ? Stopwatch.GetTimestamp()+Stopwatch.Frequency/2 : now+Stopwatch.Frequency/60;
+                                frame.nextCapture=captured==null ? Stopwatch.GetTimestamp()+Stopwatch.Frequency/2 :
+                                    now+Stopwatch.Frequency/(changed || frame.spare==null ? 60 : 20);
                             }
                             lock(printing){printing.Remove(window);printSlots.Release();}
                             if(captured!=null && waiting!=null)
@@ -156,19 +236,12 @@ namespace Pisces
                     foreach(var interest in frame.waiting)if(interest.listener==listener)
                     {
                         interest.region=Rectangle.Union(interest.region,region);
-                        return frame.pixels;
+                        return ready;
                     }
                     frame.waiting.Add(new Interest {listener=listener,region=region});
                 }
-                return frame.pixels;
+                return ready;
             }
-        }
-        static bool Changed(int[] previous,int[] current,int stride,Rectangle region)
-        {
-            for(int y=region.Top;y<region.Bottom;y++)
-                for(int i=y*stride+region.Left,end=i+region.Width;i<end;i++)
-                    if(((previous[i]^current[i])&0xffffff)!=0)return true;
-            return false;
         }
         static bool ReservePrint(IntPtr window)
         {
@@ -179,28 +252,10 @@ namespace Pisces
                 return true;
             }
         }
-        static int[] Print(IntPtr window,Size size,int[] buffer)
-        {
-            var pixels=buffer ?? new int[size.Width*size.Height];
-            if(buffer!=null)Array.Clear(buffer,0,buffer.Length);
-            var pin=GCHandle.Alloc(pixels,GCHandleType.Pinned);
-            try
-            {
-                using(var bitmap=new Bitmap(size.Width,size.Height,size.Width*4,PixelFormat.Format32bppRgb,pin.AddrOfPinnedObject()))
-                using(var graphics=Graphics.FromImage(bitmap))
-                {
-                    IntPtr dc=graphics.GetHdc();
-                    try {if(!PrintWindow(window,dc,2))return null;}
-                    finally {graphics.ReleaseHdc(dc);}
-                }
-                return pixels;
-            }
-            finally {pin.Free();}
-        }
         internal void Trim(long now)
         {
             long pixels=0;
-            foreach(var item in frames.Values)pixels+=(long)item.size.Width*item.size.Height;
+            foreach(var item in frames.Values)pixels+=(long)item.extent.Width*item.extent.Height;
             while(frames.Count!=0)
             {
                 IntPtr oldest=IntPtr.Zero;
@@ -208,9 +263,9 @@ namespace Pisces
                 foreach(var pair in frames)
                     if(pair.Value.lastUse<last){oldest=pair.Key;last=pair.Value.lastUse;}
                 if(now-last<Stopwatch.Frequency*3 && (pixels<=MaxCachedPixels || now-last<Stopwatch.Frequency/4))break;
-                var size=frames[oldest].size;
+                var size=frames[oldest].extent;
                 pixels-=(long)size.Width*size.Height;
-                frames.Remove(oldest);
+                Retire(frames[oldest]);frames.Remove(oldest);
             }
         }
     }

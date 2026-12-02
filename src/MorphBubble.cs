@@ -6,9 +6,11 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Threading;
 
 namespace Pisces
@@ -18,6 +20,7 @@ namespace Pisces
         MorphSection morphPanel;
         CancellationTokenSource morphRequest;
         internal Func<string,CancellationToken,Task<MorphLesson>> GenerateMorph;
+        internal AutoMorphMode AutoMorph;
         internal event Action<FamilyWord> FamilyRequested;
         internal event Action<string,string,MorphIndex,MorphLesson> AtlasRequested;
         long nextAtlasOpen;
@@ -47,11 +50,21 @@ namespace Pisces
             link.Click+=delegate{click();};
             return link;
         }
-        Button GlowLink(string text,Action click)
+        Button GlowLink(string text,Action click,System.Windows.Shapes.Path icon=null)
         {
             var caption=Label(13);caption.Text=text;caption.Foreground=line.Foreground;
             var ink=new Grid();ink.Children.Add(caption);
-            var link=new Button{Content=ink,Template=morphButton,Cursor=Cursors.Hand,Padding=new Thickness(2,3,2,3),
+            object content=ink;
+            DropShadowEffect iconGlow=null;
+            if(icon!=null)
+            {
+                iconGlow=new DropShadowEffect {ShadowDepth=0,BlurRadius=5,Opacity=0};
+                BindingOperations.SetBinding(iconGlow,DropShadowEffect.ColorProperty,new Binding("Stroke.Color"){Source=icon});
+                var row=new StackPanel {Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+                row.Children.Add(ink);row.Children.Add(icon);
+                content=row;
+            }
+            var link=new Button{Content=content,Template=morphButton,Cursor=Cursors.Hand,Padding=new Thickness(2,3,2,3),
                 VerticalAlignment=VerticalAlignment.Center};
             AutomationProperties.SetName(link,text);
             WordSurface.Highlight glow=null;
@@ -61,7 +74,8 @@ namespace Pisces
                     glow=new WordSurface.Highlight(caption){Range=new TextRange(caption.ContentStart,caption.ContentEnd)};
                     ink.Children.Insert(0,glow);
                 }
-                if(glow!=null)glow.Fade(active,false);
+                if(glow!=null)glow.Fade(active,!motion,false);
+                if(icon!=null)ButtonInk(icon,icon,iconGlow,active);
             };
             link.MouseEnter+=delegate{update();};link.MouseLeave+=delegate{update();};
             link.Click+=delegate{click();};return link;
@@ -71,20 +85,32 @@ namespace Pisces
             internal MorphIndex Index;
             internal MorphLesson Local;
             internal string IndexError;
-            internal bool LoadingIndex,ShowLocal;
+            internal bool LoadingIndex,ShowLocal,AutoPending;
             internal Button GenerateButton;
         }
 
-        void OfferMorphology(Reading source,string word)
+        void OfferMorphology(Reading source,string word,bool manualOpen=false)
         {
             if(source.SecondLanguage!="en")return;
-            var panel=new MorphSection {Margin=new Thickness(0,8,0,0)};
+            var panel=new MorphSection {AutoPending=manualOpen && AutoMorph!=AutoMorphMode.Off,Margin=new Thickness(0,8,0,0)};
             morphPanel=panel;
             int row=definitions.RowDefinitions.Count;
             definitions.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
             Grid.SetRow(panel,row);Grid.SetColumnSpan(panel,2);definitions.Children.Add(panel);
             if(File.Exists(MorphIndex.Cache))LoadMorph(panel,source,word);
             else RenderMorph(panel,source,word);
+            QueueAutoMorph(panel,source,word);
+        }
+        void QueueAutoMorph(MorphSection panel,Reading source,string word)
+        {
+            if(!panel.AutoPending || (panel.LoadingIndex && AutoMorph==AutoMorphMode.PreferLocal))return;
+            panel.AutoPending=false;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(delegate {
+                if(!CurrentMorph(panel,source) || GenerateMorph==null || AutoMorph==AutoMorphMode.Off)return;
+                if(AutoMorph==AutoMorphMode.PreferLocal && panel.Local!=null)return;
+                if(source.GeneratedMorph!=null && String.Equals(source.GeneratedMorph.Input,word,StringComparison.OrdinalIgnoreCase))return;
+                RequestMorph(panel,source,word);
+            }));
         }
         bool CurrentMorph(MorphSection panel,Reading source)
         {
@@ -94,7 +120,7 @@ namespace Pisces
         {
             if(panel.LoadingIndex)return;
             panel.LoadingIndex=true;
-            if(panel.Children.Count==0 && File.Exists(MorphIndex.Cache))panel.Visibility=Visibility.Collapsed;
+            if(panel.Children.Count==0 && File.Exists(MorphIndex.Cache) && morphRequest==null)panel.Visibility=Visibility.Collapsed;
             else RenderMorph(panel,source,word);
             try
             {
@@ -108,7 +134,12 @@ namespace Pisces
             finally
             {
                 panel.LoadingIndex=false;
-                if(CurrentMorph(panel,source))RenderMorph(panel,source,word);
+                if(CurrentMorph(panel,source)){
+                    if(panel.AutoPending && AutoMorph==AutoMorphMode.PreferLocal && panel.Local!=null)panel.ShowLocal=true;
+                    bool alreadyAi=source.GeneratedMorph!=null && String.Equals(source.GeneratedMorph.Input,word,StringComparison.OrdinalIgnoreCase);
+                    if(!alreadyAi || panel.Local!=null)RenderMorph(panel,source,word);
+                    QueueAutoMorph(panel,source,word);
+                }
             }
         }
         void RenderMorph(MorphSection panel,Reading source,string word)
@@ -126,7 +157,8 @@ namespace Pisces
                 download.IsEnabled=!panel.LoadingIndex;
                 defaultView.Children.Add(download);
             }
-            if(generated==null && GenerateMorph!=null && (local==null || local.Parts.Length<2 || local.Roots.Length==0))
+            if(generated==null && GenerateMorph!=null && (local==null || local.Parts.Length<2 || local.Roots.Length==0 ||
+                AutoMorph==AutoMorphMode.Always || morphRequest!=null))
             {
                 panel.GenerateButton=MorphLink("", "将这个词发给当前模型，生成词根、词缀和词基",()=>RequestMorph(panel,source,word));
                 UpdateMorphRequestButton(panel);
@@ -134,11 +166,43 @@ namespace Pisces
             if(local!=null)defaultView.Children.Add(new MorphExplorer(this,local,panel.Index,panel.GenerateButton));
             else if(panel.GenerateButton!=null)defaultView.Children.Add(panel.GenerateButton);
             source.MorphContext=local==null ? null : local.Context();
-            var title=Label(12);title.Foreground=phonetic.Foreground;title.VerticalAlignment=VerticalAlignment.Center;
+            if(local==null && generated==null){panel.Children.Add(defaultView);return;}
+            var header=new MorphHeader();
+            panel.Children.Add(header);
+            var title=Label(13);title.Width=55;title.TextWrapping=TextWrapping.NoWrap;
+            title.Foreground=line.Foreground;title.VerticalAlignment=VerticalAlignment.Center;
             title.Text=generated==null?"默认构词":"AI 构词";
-            var header=new StackPanel {Orientation=Orientation.Horizontal};
-            header.Children.Add(title);panel.Children.Add(header);
-            var atlas=GlowLink("打开星图",delegate{
+            var titleInk=new Grid{VerticalAlignment=VerticalAlignment.Center};
+            titleInk.Children.Add(title);
+            var left=new StackPanel {Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+            left.Children.Add(titleInk);
+            bool canSwitch=local!=null && generated!=null;
+            var switcher=new Button {Template=morphButton,Padding=new Thickness(1,4,3,4),
+                HorizontalAlignment=HorizontalAlignment.Left,Cursor=Cursors.Hand};
+            WordSurface.Highlight switchGlow=null;
+            if(canSwitch)
+            {
+                var arrows=Glyph("M1,3.5 H10.5 M8,1 L10.5,3.5 8,6 M11,8.5 H1.5 M4,6 L1.5,8.5 4,11");
+                arrows.Stroke=title.Foreground;arrows.Margin=new Thickness(3,0,0,0);left.Children.Add(arrows);
+                switcher.Content=left;header.Children.Add(switcher);
+                var arrowGlow=new DropShadowEffect {ShadowDepth=0,BlurRadius=5,Opacity=0};
+                BindingOperations.SetBinding(arrowGlow,DropShadowEffect.ColorProperty,new Binding("Stroke.Color"){Source=arrows});
+                Action highlight=delegate {
+                    bool active=switcher.IsMouseOver;
+                    if(active && switchGlow==null){
+                        switchGlow=new WordSurface.Highlight(title){Range=new TextRange(title.ContentStart,title.ContentEnd)};
+                        titleInk.Children.Insert(0,switchGlow);
+                    }
+                    if(switchGlow!=null)switchGlow.Fade(active,!motion,false);
+                    ButtonInk(arrows,arrows,arrowGlow,active);
+                };
+                switcher.MouseEnter+=delegate {highlight();};switcher.MouseLeave+=delegate {highlight();};
+            }
+            else header.Children.Add(left);
+            var constellation=Glyph("M1.5,8 L5,3 L10,6 M1,8 A.7,.7 0 1 0 2.4,8 A.7,.7 0 1 0 1,8 M4.3,3 A.7,.7 0 1 0 5.7,3 A.7,.7 0 1 0 4.3,3 M9.3,6 A.7,.7 0 1 0 10.7,6 A.7,.7 0 1 0 9.3,6");
+            constellation.Stroke=title.Foreground;
+            constellation.Margin=new Thickness(4,0,0,0);
+            var atlas=GlowLink("星图",delegate{
                 var open=AtlasRequested;long now=Stopwatch.GetTimestamp();
                 if(open==null||now<nextAtlasOpen||!CurrentMorph(panel,source))return;
                 nextAtlasOpen=now+Stopwatch.Frequency;
@@ -146,9 +210,17 @@ namespace Pisces
                 var gloss=source.FamilyGloss;
                 if(String.IsNullOrWhiteSpace(gloss)&&source.Entry!=null&&source.Entry.senses!=null&&source.Entry.senses.Length!=0)gloss=source.Entry.senses[0].meaning;
                 open(word,gloss,panel.Index,ai);
-            });
-            atlas.Margin=new Thickness(7,0,0,0);
-            if(generated==null){header.Children.Add(atlas);panel.Children.Add(defaultView);return;}
+            },constellation);
+            {
+                var right=(StackPanel)atlas.Content;
+                var ink=(Grid)right.Children[0];
+                var caption=(TextBlock)ink.Children[0];
+                caption.Width=title.Width;caption.TextAlignment=TextAlignment.Right;
+                atlas.HorizontalAlignment=HorizontalAlignment.Right;
+                atlas.ToolTip="打开构词星图";AutomationProperties.SetName(atlas,"打开构词星图");
+                header.Caption=caption;Grid.SetColumn(atlas,1);header.Children.Add(atlas);
+            }
+            if(generated==null){panel.Children.Add(defaultView);return;}
             var aiView=new StackPanel();
             if(!String.Equals(generated.Word,word,StringComparison.OrdinalIgnoreCase))
                 aiView.Children.Add(MorphNote("AI 建议拼写 · "+word+" → "+generated.Word));
@@ -159,25 +231,41 @@ namespace Pisces
             string aiContext="AI ("+word+"): "+generated.Context();
             source.MorphContext=aiContext;
 
-            var arrows=Glyph("M1,3.5 H10.5 M8,1 L10.5,3.5 8,6 M11,8.5 H1.5 M4,6 L1.5,8.5 4,11");
-            arrows.Stroke=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : mutedInk;
-            arrows.RenderTransformOrigin=new Point(.5,.5);
-            arrows.RenderTransform=new ScaleTransform(.92,.92);
-            var toggle=IconButton(arrows,"切换到默认构词");
-            toggle.Width=20;toggle.Height=19;toggle.Margin=new Thickness(3,0,0,0);
-            header.Children.Add(toggle);
-            header.Children.Add(atlas);
+            if(!canSwitch){defaultView.Visibility=Visibility.Collapsed;return;}
             Action select=delegate {
                 bool useLocal=panel.ShowLocal;
                 title.Text=useLocal ? "默认构词" : "AI 构词";
+                if(switchGlow!=null)switchGlow.Range=new TextRange(title.ContentStart,title.ContentEnd);
                 string label=useLocal ? "切换到 AI 构词" : "切换到默认构词";
-                toggle.ToolTip=label;AutomationProperties.SetName(toggle,label);
+                switcher.ToolTip=label;AutomationProperties.SetName(switcher,label);
                 aiView.Visibility=useLocal ? Visibility.Collapsed : Visibility.Visible;
                 defaultView.Visibility=useLocal ? Visibility.Visible : Visibility.Collapsed;
                 source.MorphContext=useLocal ? (local==null?null:local.Context()) : aiContext;
             };
-            toggle.Click+=delegate {panel.ShowLocal=!panel.ShowLocal;select();};
+            switcher.Click+=delegate {
+                panel.ShowLocal=!panel.ShowLocal;select();
+                RevealContent(panel.ShowLocal ? defaultView : aiView);
+            };
             select();
+        }
+        sealed class MorphHeader : Grid
+        {
+            internal TextBlock Caption;
+            internal MorphHeader()
+            {
+                ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+                ColumnDefinitions.Add(new ColumnDefinition());
+            }
+            protected override Size MeasureOverride(Size available)
+            {
+                var desired=base.MeasureOverride(available);
+                return new Size(Math.Min(108,desired.Width),desired.Height);
+            }
+            protected override Size ArrangeOverride(Size finalSize)
+            {
+                if(Caption!=null)Caption.Visibility=finalSize.Width<152?Visibility.Collapsed:Visibility.Visible;
+                return base.ArrangeOverride(finalSize);
+            }
         }
         TextBlock MorphNote(string text)
         {
@@ -202,13 +290,15 @@ namespace Pisces
             using(var operation=new CancellationTokenSource())
             {
                 morphRequest=operation;
-                UpdateMorphRequestButton(panel);
+                if(panel.Visibility!=Visibility.Visible || panel.GenerateButton==null)RenderMorph(panel,source,word);
+                else UpdateMorphRequestButton(panel);
                 try
                 {
                     var lesson=await GenerateMorph(word,operation.Token);
                     if(operation.IsCancellationRequested || !CurrentMorph(panel,source))return;
                     source.GeneratedMorph=lesson;panel.ShowLocal=false;
                     RenderMorph(panel,source,word);
+                    RevealContent(panel);
                     usageLabel=lesson.Tokens.Label(true);meterNotice=null;RefreshMeter();
                 }
                 catch(Exception ex)

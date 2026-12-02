@@ -162,12 +162,12 @@ namespace Pisces
             Drawing.Point origin=new Drawing.Point();
             ClientRect client;
             if(!GetClientRect(owner.Handle,out client) || !ClientToScreen(owner.Handle,ref origin))return;
-            var pixels=new Drawing.Rectangle(0,0,client.right,client.bottom);
+            var pixels=Drawing.Rectangle.Empty;
             var device=ownerTarget.TransformToDevice;
             var from=ownerTarget.TransformFromDevice;
             var to=displayTarget.TransformFromDevice;
             if(!paintCrop.IsEmpty)
-                pixels=Drawing.Rectangle.Intersect(pixels,Drawing.Rectangle.FromLTRB(
+                pixels=Drawing.Rectangle.Intersect(new Drawing.Rectangle(0,0,client.right,client.bottom),Drawing.Rectangle.FromLTRB(
                     (int)Math.Floor(paintCrop.Left*device.M11),(int)Math.Floor(paintCrop.Top*device.M22),
                     (int)Math.Ceiling(paintCrop.Right*device.M11),(int)Math.Ceiling(paintCrop.Bottom*device.M22)));
             var bounds=new Drawing.Rectangle(origin.X+pixels.X,origin.Y+pixels.Y,pixels.Width,pixels.Height);

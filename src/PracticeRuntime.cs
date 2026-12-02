@@ -45,7 +45,7 @@ namespace Pisces
             string packages=Path.Combine(stage,"packages");
             string models=Path.Combine(stage,"cache","models","zipa-small-crctc-500k");
             Directory.CreateDirectory(models);
-            using(var client=new HttpClient { Timeout=TimeSpan.FromMinutes(5) })
+            using(var client=new HttpClient { Timeout=Timeout.InfiniteTimeSpan })
             using(var reader=new StreamReader(Resource("lock")))
             {
                 string[] assets=reader.ReadToEnd().Trim().Split('\n');

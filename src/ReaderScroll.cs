@@ -34,7 +34,9 @@ namespace Pisces
         }
         void Wheel(object sender,MouseWheelEventArgs e)
         {
-            var source=e.OriginalSource as Visual;
+            DependencyObject current=e.OriginalSource as DependencyObject;
+            while(current!=null && !(current is Visual))current=LogicalTreeHelper.GetParent(current);
+            var source=current as Visual;
             // WPF tunnels popup input through its logical owner, even across HWNDs.
             if(source!=null && PresentationSource.FromVisual(source)!=PresentationSource.FromVisual(viewer))return;
             for(Visual node=source;node!=null && node!=viewer;node=VisualTreeHelper.GetParent(node) as Visual)

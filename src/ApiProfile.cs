@@ -18,18 +18,18 @@ namespace Pisces
         }
         const string Domestic="国内服务", International="国际服务";
         internal static readonly Preset[] Presets={
-            new Preset("Google Gemini",GoogleUrl,International),
             new Preset("火山方舟","https://ark.cn-beijing.volces.com/api/v3",Domestic),
             new Preset("阿里云百炼","https://dashscope.aliyuncs.com/compatible-mode/v1",Domestic),
             new Preset("DeepSeek","https://api.deepseek.com",Domestic),
             new Preset("月之暗面 Kimi","https://api.moonshot.cn/v1",Domestic),
             new Preset("智谱 GLM","https://open.bigmodel.cn/api/paas/v4",Domestic),
             new Preset("硅基流动","https://api.siliconflow.cn/v1",Domestic),
+            new Preset("Google Gemini",GoogleUrl,International),
             new Preset("OpenAI","https://api.openai.com/v1",International),
             new Preset("Mistral AI","https://api.mistral.ai/v1",International),
             new Preset("Groq","https://api.groq.com/openai/v1",International),
             new Preset("OpenRouter","https://openrouter.ai/api/v1",International),
-            new Preset("自定义 · OpenAI 兼容","",null)
+            new Preset("自定义","",null)
         };
         public string Id { get; set; }
         public string Name { get; set; }
@@ -66,6 +66,13 @@ namespace Pisces
                 BaseUrl=url,
                 Model=google?Preferences.DefaultModel:"", StoredKey="", Verified=new List<string>() };
         }
+        internal static string AvailableName(string template,IEnumerable<ApiProfile> profiles)
+        {
+            string name=template;
+            int suffix=2;
+            while(profiles.Any(p=>p.Name==name))name=template+" "+suffix++;
+            return name;
+        }
         public string ApiKey()
         {
             if(!IsGoogle || !String.IsNullOrWhiteSpace(StoredKey)) return StoredKey ?? "";
@@ -91,6 +98,7 @@ namespace Pisces
             Name=(Name??"").Trim(); StoredKey=(StoredKey??"").Trim(); Model=(Model??"").Trim();
             BaseUrl=IsGoogle?GoogleUrl:(BaseUrl??"").Trim().TrimEnd('/');
             if(String.IsNullOrEmpty(Id) || Name.Length==0 || !(IsGoogle || Protocol=="chat")) throw new ArgumentException("请填写 API 配置名称并选择协议。");
+            if(StoredKey.Any(c=>Char.IsWhiteSpace(c) || Char.IsControl(c) || c>127)) throw new ArgumentException("API Key 包含无效字符，请重新粘贴。");
             if(active || BaseUrl.Length>0) Endpoint("models");
             Model=ModelId(Model);
             if((active && Model.Length==0) || Model.Any(Char.IsControl)) throw new ArgumentException("请选择或填写当前 API 的模型 ID。");

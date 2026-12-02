@@ -12,41 +12,19 @@ namespace Pisces
     {
         sealed class Item { public int id {get;set;} public string text {get;set;} }
         sealed class Reply { public Item[] items {get;set;} }
-        static readonly ConcurrentDictionary<string,string> acceptedModes=new ConcurrentDictionary<string,string>();
         static readonly object schema=new {type="object",properties=new {items=new {type="array",items=new {type="object",
             properties=new {id=new {type="integer"},text=new {type="string"}},required=new[]{"id","text"}}}},required=new[]{"items"}};
         const string Format=" JSON only: {\"items\":[{\"id\":1,\"text\":\"translation\"}]}.";
-        static string[] Modes(ApiProfile profile)
+        static Task<Gemini.Answer> Batch(string data,string instruction,ApiProfile profile,CancellationToken token,string activity)
         {
-            var protocol=ThinkingMode.Protocol(profile.IsGoogle,profile.BaseUrl,profile.Model);
-            if(protocol==ThinkingProtocol.TranslationOnly)return new[]{"default"};
-            if(protocol==ThinkingProtocol.Gemini)return new[]{"minimal","low","default"};
-            if(protocol==ThinkingProtocol.Toggle)return new[]{"none","default"};
-            return new[]{"none","low","default"};
-        }
-        static async Task<Gemini.Answer> Batch(string data,string instruction,ApiProfile profile,CancellationToken token,string activity)
-        {
-            var modes=Modes(profile);
-            string accepted;
-            int start=acceptedModes.TryGetValue(profile.Route,out accepted)?Math.Max(0,Array.IndexOf(modes,accepted)):0;
-            for(int i=start;;i++)
-            {
-                try{
-                    var answer=await ModelApi.Request(data,instruction,schema,profile,token,activity,false,Format,modes[i]).ConfigureAwait(false);
-                    acceptedModes[profile.Route]=modes[i];
-                    return answer;
-                }
-                catch(InvalidOperationException ex){
-                    if(i+1>=modes.Length || !ex.Data.Contains("ThinkingRejected"))throw;
-                }
-            }
+            return ModelApi.RequestLight(data,instruction,schema,profile,token,activity,false,Format);
         }
         static Gemini.Usage Sum(Gemini.Usage a,Gemini.Usage b)
         {
             if(a==null)return b;
             if(b==null)return a;
-            return new Gemini.Usage {ModelId=b.ModelId,Input=a.Input+b.Input,Output=a.Output+b.Output,
-                Thought=a.Thought+b.Thought,Cached=a.Cached+b.Cached,ReportedTotal=a.Total+b.Total};
+            return new Gemini.Usage {ModelId=b.ModelId,Input=Gemini.Usage.Add(a.Input,b.Input),Output=Gemini.Usage.Add(a.Output,b.Output),
+                Thought=Gemini.Usage.Add(a.Thought,b.Thought),Cached=Gemini.Usage.Add(a.Cached,b.Cached),ReportedTotal=Gemini.Usage.Add(a.Total,b.Total)};
         }
         internal static async Task<Gemini.Answer> Translate(ImageBlock[] source,string first,string second,ApiProfile profile,CancellationToken token,string activity)
         {

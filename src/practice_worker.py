@@ -21,6 +21,8 @@ import numpy as np
 from pronunciada.core import phones_for, score_phones, target_from_reference
 from pronunciada.text import get_g2p
 
+PRACTICE_THRESHOLD = 0.8
+
 
 def ipa_key(ipa):
     for old, new in (("ɜ˞", "ər"), ("ə˞", "ər"), ("ɝ", "ər"), ("ɚ", "ər"),
@@ -53,7 +55,12 @@ def target_for(text, chosen, readings=None):
             if len(matches) != len(variants):
                 continue
             for w, ipa in zip(matches, variants):
-                resolved = target_for(spelling, ipa)["words"][0]
+                try:
+                    resolved = target_for(spelling, ipa)["words"][0]
+                except ValueError as exc:
+                    if str(exc) == "reading":
+                        continue
+                    raise
                 w.update(syllables=resolved["syllables"], alternatives=resolved["alternatives"])
         return target
 
@@ -98,6 +105,26 @@ def target_for(text, chosen, readings=None):
     return matches[0][1]
 
 
+def word_feedback(word, target_word):
+    # A dictionary alternative can win alignment. Use the phones actually scored,
+    # and add stress only from a syllabification with exactly those same phones.
+    phones = [{"ipa": p.ipa, "level": 2 if word.omitted or p.prob < 0.5 else int(p.prob < PRACTICE_THRESHOLD)}
+              for p in word.phones]
+    symbols = [p.ipa for p in word.phones]
+    for syllables in [target_word["syllables"], *target_word.get("alternatives", [])]:
+        if [p["ipa"] for s in syllables for p in s["phones"]] != symbols:
+            continue
+        if len(syllables) > 1:
+            index = 0
+            for syllable in syllables:
+                stress = syllable.get("stress")
+                if syllable["phones"] and stress in (1, 2):
+                    phones[index]["stress"] = "ˈ" if stress == 1 else "ˌ"
+                index += len(syllable["phones"])
+        break
+    return phones
+
+
 def evaluate(request, pcm):
     samples = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
     if not 1600 <= len(samples) <= 16000 * 45:
@@ -111,17 +138,26 @@ def evaluate(request, pcm):
     if "too_quiet" in issues or (
             "mostly_silence" in issues and (result.audio.get("speech_s") or 0) < 0.07):
         return {"error": "audio"}
-    phones = [(phone, w) for w in result.words if not w.omitted for phone in w.phones]
-    if not phones:
+    if not any(w.phones and not w.omitted for w in result.words):
         return {"error": "no_match"}
-    phone, word = min(phones, key=lambda pair: pair[0].prob)
     score = result.words[0].prob if len(result.words) == 1 else result.scores.get("accuracy", result.prob)
-    reply = {"score": round(100 * max(0, min(1, score)))}
-    if phone.prob < 0.8:
-        reply.update(word=word.text, phone=phone.ipa)
-    elif any(w.omitted for w in result.words):
-        reply["omitted"] = next(w.text for w in result.words if w.omitted)
-    return reply
+    notes = []
+    text = request["text"]
+    compact = request.get("compact", False)
+    for word, ref in zip(result.words, target["words"]):
+        if not compact and not word.omitted and not any(p.prob < PRACTICE_THRESHOLD for p in word.phones):
+            continue
+        start, end = ref["char_span"]
+        if not 0 <= start < end <= len(text):
+            continue
+        # .NET string positions count UTF-16 code units, including surrogate pairs.
+        note = {"start": len(text[:start].encode("utf-16-le")) // 2, "text": text[start:end]}
+        if word.omitted:
+            note["omitted"] = True
+        if compact or not word.omitted:
+            note["phones"] = word_feedback(word, ref)
+        notes.append(note)
+    return {"score": round(100 * max(0, min(1, score))), "single": len(result.words) == 1, "notes": notes}
 
 
 def serve(stream):

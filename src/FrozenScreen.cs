@@ -14,7 +14,6 @@ namespace Pisces
     // All drawing coordinates are relative to the selected monitor's unscaled bitmap.
     internal sealed class FrozenScreen : Form
     {
-        const int EscapeHotkey=701;
         readonly Rectangle screenBounds;
         readonly Bitmap frame;
         readonly Func<ImageBlock[],string,CancellationToken,Task<Gemini.Answer>> translate;
@@ -48,7 +47,7 @@ namespace Pisces
         string usageLine;
         internal bool ShowUsage {get;set;}
         float scale=1;
-        bool peek,escapeRegistered;
+        bool peek;
         Control peekFocus;
         string scope;
         internal string SelectKey {get;set;}
@@ -73,9 +72,8 @@ namespace Pisces
         {
             base.OnShown(e);
             Native.SetWindowPos(Handle,new IntPtr(-1),screenBounds.X,screenBounds.Y,screenBounds.Width,screenBounds.Height,0);
-            using(var g=CreateGraphics())scale=g.DpiX/96f;
+            using(var g=CreateGraphics())scale=Native.MonitorScale(screenBounds,g.DpiX/96f);
             panel.Configure(scale,SelectKey);
-            escapeRegistered=Native.RegisterHotKey(Handle,EscapeHotkey,0x4000,Keys.Escape);
             Activate();
             await TranslateArea(initialArea);
         }
@@ -327,6 +325,11 @@ namespace Pisces
             }
             Invalidate();
         }
+        protected override bool ProcessCmdKey(ref Message msg,Keys keyData)
+        {
+            if(keyData==Keys.Escape){Close();return true;}
+            return base.ProcessCmdKey(ref msg,keyData);
+        }
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if(e.KeyCode==Keys.Escape){Close();e.SuppressKeyPress=true;return;}
@@ -341,14 +344,12 @@ namespace Pisces
         protected override void OnDeactivate(EventArgs e){EndPress();ClearHover();Peek(false);base.OnDeactivate(e);}
         protected override void WndProc(ref Message m)
         {
-            if(m.Msg==0x0312 && m.WParam.ToInt32()==EscapeHotkey){Close();return;}
             base.WndProc(ref m);
             if(m.Msg==0x007e && Visible)Close();
         }
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             EndPress();
-            if(escapeRegistered)Native.UnregisterHotKey(Handle,EscapeHotkey);
             if(pending!=null)pending.Cancel();
             base.OnFormClosed(e);
             closed.TrySetResult(true);

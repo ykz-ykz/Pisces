@@ -23,6 +23,8 @@ namespace Pisces
         internal Func<Task> Regenerate;
         Popup actionMenu;
         Button practiceButton,regenerateAction,copyAction;
+        const double ActionButtonSize=28,ActionPadding=6;
+        Drawing.Rectangle compactPracticeAnchor;
         System.Windows.Shapes.Path microphone,loadingRing;
         System.Windows.Shapes.Rectangle recordingStop;
         readonly RotateTransform practiceRotation=new RotateTransform();
@@ -40,6 +42,7 @@ namespace Pisces
         GlassRenderer actionGlass;
         WriteableBitmap actionImage;
         IntPtr actionHandle;
+        bool referencePressed;
         [StructLayout(LayoutKind.Sequential)]
         struct MenuWindowRect { public int Left,Top,Right,Bottom; }
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out MenuWindowRect bounds);
@@ -62,7 +65,7 @@ namespace Pisces
             icon.Stroke=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : actionInk;
             var button=IconButton(icon,name,artwork:artwork);
             button.ToolTip=null; // Names remain available to assistive technology.
-            button.Width=28;button.Height=28;
+            button.Width=ActionButtonSize;button.Height=ActionButtonSize;
             button.IsEnabledChanged+=delegate {button.Opacity=button.IsEnabled ? 1 : .36;};
             return button;
         }
@@ -89,11 +92,13 @@ namespace Pisces
             if(closing || !IsVisible)return;
             if(actionMenu==null)
             {
-                var tools=new StackPanel {Orientation=Orientation.Horizontal,Margin=new Thickness(6,2,6,2)};
+                var tools=new Grid {Margin=new Thickness(ActionPadding,2,ActionPadding,2)};
+                for(int i=0;i<3;i++)tools.ColumnDefinitions.Add(new ColumnDefinition {Width=GridLength.Auto});
                 practiceButton=CreatePracticeButton();
                 regenerateAction=ActionIcon(Glyph("M10.4,5 A4.4,4.4 0 1 0 10,8 M10.4,1.8 V5.2 H7"),"重新生成");
                 copyAction=ActionIcon(Glyph("M3.5,8.5 H2 Q1.5,8.5 1.5,8 V2 Q1.5,1.5 2,1.5 H7 Q7.5,1.5 7.5,2 V3 M4.5,4 H10 Q10.5,4 10.5,4.5 V10 Q10.5,10.5 10,10.5 H4.5 Q4,10.5 4,10 V4.5 Q4,4 4.5,4 Z"),"复制");
                 tools.Children.Add(practiceButton);tools.Children.Add(regenerateAction);tools.Children.Add(copyAction);
+                Grid.SetColumn(regenerateAction,1);Grid.SetColumn(copyAction,2);
                 practiceButton.Click+=delegate {TogglePractice();};
                 regenerateAction.Click+=async delegate {CloseActions();if(!requestBusy && Regenerate!=null)await Regenerate();};
                 copyAction.Click+=delegate {
@@ -107,6 +112,7 @@ namespace Pisces
                     RenderTransformOrigin=new Point(.5,.5)};
                 actionFinish=new BubbleGlass(transparency,motion);
                 actionBody.Children.Add(actionFinish);actionBody.Children.Add(tools);
+                actionBody.SizeChanged+=delegate {UpdateMenuAnchor(null,EventArgs.Empty);};
                 actionBody.MouseMove+=delegate(object sender,MouseEventArgs e) {
                     if(actionBody.ActualWidth>0)actionFinish.TrackPointer(e.GetPosition(actionBody).X/actionBody.ActualWidth);
                 };
@@ -118,11 +124,11 @@ namespace Pisces
                     if(e.Key==Key.Escape)
                     {
                         CloseActions();
-                        if(practiceJob!=null)CancelPractice();
+                        if(practiceJob!=null)CancelPractice(false);
                         moreButton.Focus();e.Handled=true;return;
                     }
                     if(e.Key!=Key.Left && e.Key!=Key.Right)return;
-                    var items=tools.Children.Cast<Button>().Where(item=>item.IsEnabled).ToArray();
+                    var items=tools.Children.OfType<Button>().Where(item=>item.IsEnabled).OrderBy(Grid.GetColumn).ToArray();
                     if(items.Length==0)return;
                     int at=Array.FindIndex(items,item=>item.IsKeyboardFocused);
                     int next=at<0 ? 0 : (at+items.Length+(e.Key==Key.Right ? 1 : -1))%items.Length;
@@ -132,9 +138,11 @@ namespace Pisces
                     if(e.Key==Key.Escape && actionMenu.IsOpen){CloseActions();e.Handled=true;}
                 };
                 actionMenu.Opened+=delegate {
+                    var source=PresentationSource.FromVisual(actionBody) as HwndSource;
+                    if(source==null)return;
                     InputManager.Current.PreProcessInput+=DismissFromAnchor;
+                    ComponentDispatcher.ThreadFilterMessage+=ReferenceMouseMessage;
                     actionMenu.PopupAnimation=motion ? PopupAnimation.Fade : PopupAnimation.None;
-                    var source=(HwndSource)PresentationSource.FromVisual(actionBody);
                     actionHandle=source.Handle;
                     source.AddHook(MenuWindowMessage);
                     body.LayoutUpdated+=UpdateMenuAnchor;
@@ -179,11 +187,8 @@ namespace Pisces
             if(actionGlass==null || !actionMenu.IsOpen || actionBounds.IsEmpty)return;
             var size=actionBody.RenderSize;
             long now=Stopwatch.GetTimestamp();
-            bool uncovered=!actionRevealed && actionImage==null && !ShadowBounds(ScreenBounds).IntersectsWith(actionBounds)
-                && DesktopUncovered(actionBounds);
             var area=Drawing.Rectangle.Intersect(ShadowBounds(actionBounds),Forms.Screen.FromRectangle(actionBounds).Bounds);
-            actionGlass.Request(actionBounds,(int)Math.Round(size.Width),(int)Math.Round(size.Height),area,
-                uncovered,actionFrames.Interval==IdleInterval);
+            actionGlass.Request(actionBounds,(int)Math.Round(size.Width),(int)Math.Round(size.Height),area);
             if(!actionRevealed && now-actionOpenedAt>Stopwatch.Frequency*2)RevealActions();
         }
         void PresentActionGlass(Drawing.Rectangle sampled,int w,int h,LiquidLens lens,bool changed)
@@ -232,17 +237,42 @@ namespace Pisces
         void AnimateActionsOut()
         {
             InputManager.Current.PreProcessInput-=DismissFromAnchor;
+            ComponentDispatcher.ThreadFilterMessage-=ReferenceMouseMessage;
+            referencePressed=false;
             EndStartupRing();
             if(!motion || !actionRevealed || actionHandle==IntPtr.Zero)return;
             actionEnter=null;
             actionFinish.StopGlint();
             BubbleGlass.AnimateOut(actionBody,actionScale,null,true);
         }
+        void ReferenceMouseMessage(ref MSG message,ref bool handled)
+        {
+            // StaysOpen=false captures clicks for native outside-dismiss. Route just the speaker
+            // gesture before WPF dismisses the popup, leaving every other outside click alone.
+            if(handled || !actionMenu.IsOpen || host==null || host.IsDisposed ||
+                (message.hwnd!=actionHandle && message.hwnd!=host.Handle))return;
+            bool down=message.message==0x0201 || message.message==0x0203;
+            if(!down && (message.message!=0x0202 || !referencePressed))return;
+            long coordinates=message.lParam.ToInt64();
+            var screen=new Drawing.Point(unchecked((short)coordinates),unchecked((short)(coordinates>>16)));
+            bool hit=ClientToScreen(message.hwnd,ref screen) && readAloud.IsVisible && readAloud.IsEnabled && Native.WindowFromPoint(screen)==host.Handle &&
+                new Rect(readAloud.RenderSize).Contains(readAloud.PointFromScreen(new Point(screen.X,screen.Y)));
+            if(down)
+            {
+                referencePressed=hit;
+                if(hit)handled=true;
+                return;
+            }
+            referencePressed=false;
+            handled=true;
+            if(hit)readAloud.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,readAloud));
+        }
         void DismissFromAnchor(object sender,PreProcessInputEventArgs e)
         {
             var press=e.StagingItem.Input as MouseButtonEventArgs;
             if(press==null || press.RoutedEvent!=Mouse.PreviewMouseDownEvent || press.ChangedButton!=MouseButton.Left ||
-                !actionMenu.IsOpen || !moreButton.IsVisible || host==null)return;
+                closing || !actionMenu.IsOpen || !moreButton.IsVisible || host==null || host.IsDisposed ||
+                PresentationSource.FromVisual(moreButton)==null)return;
             var local=press.GetPosition(moreButton);
             if(!new Rect(moreButton.RenderSize).Contains(local))return;
             var screen=moreButton.PointToScreen(local);
@@ -254,7 +284,11 @@ namespace Pisces
         }
         void ReleaseActionWindow()
         {
+            InputManager.Current.PreProcessInput-=DismissFromAnchor;
+            ComponentDispatcher.ThreadFilterMessage-=ReferenceMouseMessage;
+            referencePressed=false;
             if(actionHandle==IntPtr.Zero)return;
+            compactPracticeAnchor=Drawing.Rectangle.Empty;
             body.LayoutUpdated-=UpdateMenuAnchor;
             LocationChanged-=UpdateMenuAnchor;
             var source=HwndSource.FromHwnd(actionHandle);
@@ -275,10 +309,10 @@ namespace Pisces
         {
             bool playing=reading!=null && speech.Current==reading;
             speaker.Data=playing ? StopShape : SpeakerShape;
-            readAloud.Visibility=String.IsNullOrWhiteSpace(SpeechPlayback.TextFor(reading)) ? Visibility.Collapsed : Visibility.Visible;
-            readAloud.IsEnabled=recording==null;
+            string speak=SpeechPlayback.TextFor(reading);
+            readAloud.Visibility=String.IsNullOrWhiteSpace(speak) ? Visibility.Collapsed : Visibility.Visible;
             string label=playing ? "停止朗读" :
-                reading!=null && reading.Result!=null && SpeechPlayback.TextFor(reading)!=reading.Result.Plain ? "朗读原文" : "朗读";
+                reading!=null && reading.Result!=null && speak!=reading.Result.Plain ? "朗读原文" : "朗读";
             readAloud.ToolTip=label;AutomationProperties.SetName(readAloud,label);
             UpdateHoverActions();
             if(actionMenu==null)return;
@@ -350,12 +384,13 @@ namespace Pisces
         }
         void UpdateMenuAnchor(object sender,EventArgs e)
         {
-            if(actionHandle==IntPtr.Zero || !actionMenu.IsOpen || !moreButton.IsVisible || !IsVisible)return;
+            if(actionHandle==IntPtr.Zero || actionMenu==null || !actionMenu.IsOpen || !moreButton.IsVisible || !IsVisible)return;
+            var root=actionMenu.Child;
+            if(root==null || PresentationSource.FromVisual(root)==null || PresentationSource.FromVisual(moreButton)==null)return;
             var face=ScreenBounds;
             MenuWindowRect window;
             if(face.IsEmpty || !GetWindowRect(actionHandle,out window) || window.Right<=window.Left || window.Bottom<=window.Top)return;
             // Anchor and sample the face in its settled pose. The HWND also contains the shadow margins.
-            var root=actionMenu.Child;
             var inset=VisualTreeHelper.GetOffset(actionBody);
             var top=root.PointToScreen(new Point(inset.X,inset.Y));
             var end=root.PointToScreen(new Point(inset.X+actionBody.ActualWidth,inset.Y+actionBody.ActualHeight));
@@ -363,9 +398,17 @@ namespace Pisces
             if(size.Width<=0 || size.Height<=0)return;
             var center=moreButton.PointToScreen(new Point(moreButton.ActualWidth/2,moreButton.ActualHeight/2));
             var area=Forms.Screen.FromRectangle(face).WorkingArea;
-            var others=Application.Current.Windows.OfType<TranslationBubble>().Where(w=>w!=this && w.IsVisible && !w.closing)
-                .Select(w=>w.OccupiedBounds).ToArray();
-            var pos=ActionMenuPosition(face,area,others,center.X,size,6*VisualTreeHelper.GetDpi(this).DpiScaleY);
+            var dpi=VisualTreeHelper.GetDpi(root);
+            Point pos;
+            if(!compactPracticeAnchor.IsEmpty)
+                pos=new Point(Math.Max(area.Left,Math.Min(compactPracticeAnchor.Left,area.Right-size.Width)),
+                    Math.Max(area.Top,Math.Min(compactPracticeAnchor.Top,area.Bottom-size.Height)));
+            else
+            {
+                var others=Application.Current.Windows.OfType<TranslationBubble>().Where(w=>w!=this && w.IsVisible && !w.closing)
+                    .Select(w=>w.OccupiedBounds).ToArray();
+                pos=ActionMenuPosition(face,area,others,center.X,size,6*dpi.DpiScaleY);
+            }
             int dx=(int)(pos.X-Math.Round(top.X)),dy=(int)(pos.Y-Math.Round(top.Y));
             if((dx!=0 || dy!=0) && !Native.SetWindowPos(actionHandle,IntPtr.Zero,window.Left+dx,window.Top+dy,0,0,0x215))return;
             actionBounds=new Drawing.Rectangle((int)pos.X,(int)pos.Y,(int)size.Width,(int)size.Height);

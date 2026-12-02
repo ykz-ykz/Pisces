@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -14,6 +15,8 @@ namespace Pisces
     {
         internal const string Beijing="dashscope.aliyuncs.com",Singapore="dashscope-intl.aliyuncs.com";
         internal const string Model="cosyvoice-v3-flash";
+        internal const string Beth="sambert-beth-v1";
+        static readonly HashSet<string> unconfirmed=new HashSet<string>(StringComparer.Ordinal);
         static readonly SpeechAudioCache Cache=new SpeechAudioCache(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Pisces","SpeechCache"));
 
@@ -24,13 +27,13 @@ namespace Pisces
         }
         public static bool InSingapore(string host)
         {
-            return host==Singapore || host.EndsWith(".ap-southeast-1.maas.aliyuncs.com",StringComparison.Ordinal);
+            return host==Singapore || (host!=null && host.EndsWith(".ap-southeast-1.maas.aliyuncs.com",StringComparison.Ordinal));
         }
-        internal static string Voice(string language,string host)
+        internal static string Voice(string language,string host,string englishVoice=null)
         {
             switch(language)
             {
-                case "en": return InSingapore(host) ? "loongandy_v3" : "loongabby_v3";
+                case "en": return InSingapore(host) || englishVoice=="loongandy_v3" ? "loongandy_v3" : "loongabby_v3";
                 case "zh": return "longanyang";
                 case "id": return "loongindah_v3";
                 case "ja": return InSingapore(host) ? null : "loongtomoka_v3";
@@ -38,7 +41,7 @@ namespace Pisces
                 default: return null;
             }
         }
-        public static async Task Play(List<KeyValuePair<string,string>> parts,string host,string key,CancellationToken cancel)
+        public static async Task Play(List<KeyValuePair<string,string>> parts,string host,string key,CancellationToken cancel,string englishVoice=null)
         {
             if(!IsHost(host))throw new ArgumentException("请选择有效的百炼语音地域。");
             var url=new Uri("wss://"+host+"/api-ws/v1/inference");
@@ -47,7 +50,7 @@ namespace Pisces
                 foreach(var part in parts)
                 {
                     cancel.ThrowIfCancellationRequested();
-                    string voice=Voice(part.Key,host);
+                    string voice=Voice(part.Key,host,englishVoice);
                     string path=Cache.ClipPath(host,voice,part.Value);
                     var cached=Cache.Read(path);
                     if(cached!=null){player.Write(cached,cached.Length);continue;}
@@ -66,16 +69,48 @@ namespace Pisces
             }
         }
 
-        sealed class ServerEvent { public EventHeader header {get;set;} }
-        sealed class EventHeader { public string task_id {get;set;} public string @event {get;set;} public string error_code {get;set;} }
-        static Task Send(ClientWebSocket socket,JavaScriptSerializer json,string id,string action,object payload,CancellationToken cancel)
+        // Buffer a single word until the server's phonemes have been checked. Ordinary speech streams as before.
+        internal static async Task<byte[]> VerifiedClip(EnglishSpeechReading reading,string host,string key,CancellationToken cancel)
         {
-            var command=new {header=new {action=action,task_id=id,streaming="duplex"},payload=payload};
+            if(!IsHost(host) || InSingapore(host) || !reading.DistinctPhones)return null;
+            string path=Cache.ClipPath(host,Beth,reading.Word.ToLowerInvariant(),Beth,reading.Ipa);
+            var cached=Cache.Read(path);
+            if(cached!=null)return cached;
+            lock(unconfirmed)if(unconfirmed.Contains(path))return null;
+            string word=reading.SynthesisWord();
+            using(var clip=new MemoryStream())
+            {
+                var stamps=await Synthesize(new Uri("wss://"+host+"/api-ws/v1/inference"),key,Beth,word,(data,n)=>{
+                    if(clip.Length+n>SpeechAudioCache.MaxClip)throw new InvalidOperationException("单词朗读超过长度限制。");
+                    clip.Write(data,0,n);
+                },cancel).ConfigureAwait(false);
+                if(stamps==null || stamps.Length!=1 || stamps[0]==null || !String.Equals(stamps[0].text,word,StringComparison.OrdinalIgnoreCase) ||
+                    stamps[0].phonemes==null || !reading.MatchesPhones(stamps[0].phonemes.Select(p=>p==null?null:p.text)))
+                {
+                    // Avoid billing another identical attempt during the same session.
+                    lock(unconfirmed){if(unconfirmed.Count>=256)unconfirmed.Clear();unconfirmed.Add(path);}
+                    return null;
+                }
+                cancel.ThrowIfCancellationRequested();
+                Cache.Store(path,clip);
+                return clip.ToArray();
+            }
+        }
+        sealed class ServerEvent { public EventHeader header {get;set;} public EventPayload payload {get;set;} }
+        sealed class EventPayload { public EventOutput output {get;set;} }
+        sealed class EventOutput { public Sentence sentence {get;set;} }
+        sealed class Sentence { public WordStamp[] words {get;set;} }
+        internal sealed class WordStamp { public string text {get;set;} public PhoneStamp[] phonemes {get;set;} }
+        internal sealed class PhoneStamp { public string text {get;set;} }
+        sealed class EventHeader { public string task_id {get;set;} public string @event {get;set;} public string error_code {get;set;} }
+        static Task Send(ClientWebSocket socket,JavaScriptSerializer json,string id,string action,object payload,CancellationToken cancel,string streaming="duplex")
+        {
+            var command=new {header=new {action=action,task_id=id,streaming=streaming},payload=payload};
             var bytes=Encoding.UTF8.GetBytes(json.Serialize(command));
             return socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Text,true,cancel);
         }
         // The caller supplies only the text being read. Translation context, dialogue and other keys stay local.
-        internal static async Task Synthesize(Uri url,string key,string voice,string text,Action<byte[],int> audio,CancellationToken cancel)
+        internal static async Task<WordStamp[]> Synthesize(Uri url,string key,string voice,string text,Action<byte[],int> audio,CancellationToken cancel)
         {
             using(var socket=new ClientWebSocket())
             using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel))
@@ -86,14 +121,18 @@ namespace Pisces
                 var json=new JavaScriptSerializer();
                 string id=Guid.NewGuid().ToString("N");
                 bool started=false;
+                bool verified=voice==Beth;
+                WordStamp[] stamps=null;
                 long received=0;
                 var buffer=new byte[16384];
                 try
                 {
                     timeout.CancelAfter(20000);
                     await socket.ConnectAsync(url,token).ConfigureAwait(false);
-                    await Send(socket,json,id,"run-task",new {task_group="audio",task="tts",function="SpeechSynthesizer",model=Model,
-                        parameters=new {text_type="PlainText",voice=voice,format="pcm",sample_rate=PcmPlayback.SampleRate},input=new {}},token).ConfigureAwait(false);
+                    object parameters=verified ? (object)new {text_type="PlainText",format="pcm",sample_rate=PcmPlayback.SampleRate,
+                        word_timestamp_enabled=true,phoneme_timestamp_enabled=true} : new {text_type="PlainText",voice=voice,format="pcm",sample_rate=PcmPlayback.SampleRate};
+                    await Send(socket,json,id,"run-task",new {task_group="audio",task="tts",function="SpeechSynthesizer",model=verified?Beth:Model,
+                        parameters=parameters,input=verified?(object)new {text=text}:new {}},token,verified?"out":"duplex").ConfigureAwait(false);
                     while(true)
                     {
                         timeout.CancelAfter(30000);
@@ -122,9 +161,13 @@ namespace Pisces
                             throw new InvalidOperationException("百炼语音请求失败（"+code+"），请检查地域、Key 和模型权限。");
                         }
                         if(header.task_id!=id)throw new InvalidOperationException("百炼返回了不匹配的语音任务。");
+                        if(verified && reply.payload!=null && reply.payload.output!=null && reply.payload.output.sentence!=null &&
+                            reply.payload.output.sentence.words!=null && reply.payload.output.sentence.words.Length!=0)
+                            stamps=reply.payload.output.sentence.words;
                         if(header.@event=="task-started" && !started)
                         {
                             started=true;
+                            if(verified)continue;
                             // Keep each continue-task below the service character limit, including for long screenshots.
                             for(int offset=0;offset<text.Length;)
                             {
@@ -142,7 +185,7 @@ namespace Pisces
                             try { await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure,"",token).ConfigureAwait(false); }
                             catch(WebSocketException) { }
                             catch(OperationCanceledException) { cancel.ThrowIfCancellationRequested(); }
-                            return;
+                            return stamps;
                         }
                     }
                 }

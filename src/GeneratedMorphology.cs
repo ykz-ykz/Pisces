@@ -15,7 +15,7 @@ namespace Pisces
             public string kind {get;set;}
             public string form {get;set;}
             public string gloss {get;set;}
-            public FamilyWord[] related {get;set;}
+            public object[] related {get;set;}
         }
         sealed class Analysis
         {
@@ -27,30 +27,49 @@ namespace Pisces
         {
             var str=new {type="string"};
             var example=new {type="object",properties=new {word=str,gloss=str},required=new[]{"word","gloss"}};
-            var related=new {type="array",items=example,maxItems=5};
+            var related=new {type="array",items=example,maxItems=4};
             var piece=new {type="object",properties=new {kind=str,form=str,gloss=str,related=related},required=new[]{"kind","form","gloss","related"}};
             var list=new {type="array",items=piece};
             var schema=new {type="object",properties=new {word=str,parts=list,roots=list},required=new[]{"word","parts","roots"}};
-            string instruction="Analyze the English word in the JSON data. For an obvious typo give its corrected spelling in word. "+
-                "parts: meaningful modern prefix/base/suffix in order; form is the surface spelling, together spelling word exactly. "+
-                "roots: only well-established historical roots or combining forms, kind root/combining. "+
-                "For every piece in parts and roots include related: up to 5 distinct common English words sharing that base, affix or root in the same sense, most familiar first. "+
-                "Exclude the analyzed word, synonyms without that morpheme, and mere spelling matches. Use fewer or [] when unsure. "+
-                "Use brief Chinese glosses for all pieces and related words. Omit speculative splits; empty arrays are valid.";
+            string instruction="Analyze the English word in the JSON data. Correct an obvious typo in word. "+
+                "parts: meaningful modern morphemes in order (kind: prefix, base, suffix); use standard dictionary forms for base and affixes (e.g. compatible + -ity, happy + -ly, run + -ing). "+
+                "roots: only well-established historical roots or combining forms (kind: root or combining). "+
+                "For each piece in parts and roots include related: up to 4 distinct common English words sharing that morpheme in the same sense, most familiar first (exclude the analyzed word; [] if unsure). "+
+                "Use brief Chinese glosses for all pieces and related words. Omit speculative splits; empty arrays [] are valid.";
+            string format=" Return ONLY raw JSON (no markdown): {\"word\":\"…\",\"parts\":[{\"kind\":\"prefix|base|suffix\",\"form\":\"…\",\"gloss\":\"…\",\"related\":[{\"word\":\"…\",\"gloss\":\"…\"}]}],\"roots\":[{\"kind\":\"root|combining\",\"form\":\"…\",\"gloss\":\"…\",\"related\":[{\"word\":\"…\",\"gloss\":\"…\"}]}]}.";
             string input=new JavaScriptSerializer().Serialize(new {word=word});
-            var answer=await ModelApi.Request(input,instruction,schema,profile,token,"AI 构词",false,
-                " Return only JSON: {\"word\":\"…\",\"parts\":[{\"kind\":\"base\",\"form\":\"…\",\"gloss\":\"…\",\"related\":[{\"word\":\"…\",\"gloss\":\"…\"}]}],\"roots\":[]}.").ConfigureAwait(false);
-            var lesson=Parse(word,answer.Text);
-            lesson.Tokens=answer.Tokens;
-            return lesson;
+            Gemini.Usage previous=null;
+            for(;;)
+            {
+                var answer=await ModelApi.RequestLight(input,instruction,schema,profile,token,previous==null?"AI 构词":"AI 构词 · 自动重试",false,format).ConfigureAwait(false);
+                try
+                {
+                    var lesson=Parse(word,answer.Text);
+                    lesson.Tokens=Gemini.Usage.Combine(previous,answer.Tokens);
+                    return lesson;
+                }
+                catch(InvalidOperationException ex)
+                {
+                    if(previous!=null){ex.Data[typeof(Gemini.Usage)]=Gemini.Usage.Combine(previous,answer.Tokens);throw;}
+                    previous=answer.Tokens;
+                    instruction+=" Return valid JSON matching the exact schema and kind values only.";
+                }
+            }
         }
         static InvalidOperationException Invalid()
         {
             return new InvalidOperationException("AI 返回的构词信息不完整或与单词不符。");
         }
-        static string Form(string raw)
+        static string Form(string raw,bool allowVariants=false)
         {
-            string form=(raw??"").Trim().ToLowerInvariant().Replace('’','\'').Replace('‐','-').Replace('‑','-').Trim('-');
+            string clean=(raw??"").Trim().ToLowerInvariant().Replace('’','\'').Replace('‐','-').Replace('‑','-');
+            if(allowVariants && clean.IndexOf('/')>=0)
+            {
+                var items=clean.Split('/').Select(s=>Form(s,false)).Distinct().ToArray();
+                if(items.Length==0 || items.Length>3)throw Invalid();
+                return String.Join(" / ",items);
+            }
+            string form=clean.Trim('-');
             if(form.Length>80 || !Regex.IsMatch(form,@"\A\p{L}[\p{L}\p{M}]*(?:[-']\p{L}[\p{L}\p{M}]*)*\z"))throw Invalid();
             return form;
         }
@@ -79,15 +98,22 @@ namespace Pisces
             if(Distance(source,word)>(source.Length>=7 ? 2 : 1))throw Invalid();
             var parts=data.parts.Select(p=>Convert(p,false,word)).ToArray();
             var roots=data.roots.Select(p=>Convert(p,true,word)).ToArray();
-            if(parts.Length>0 && (!parts.Any(p=>p.Kind=="词基") ||
-                String.Concat(parts.Select(p=>p.Form.Replace("-","")))!=word.Replace("-","")))throw Invalid();
+            if(parts.Length>0)
+            {
+                if(!parts.Any(p=>p.Kind=="词基"))throw Invalid();
+                string combined=String.Concat(parts.Select(p=>p.Form.Replace("-","")));
+                string target=word.Replace("-","");
+                int dist=Distance(combined,target),maxLen=Math.Max(combined.Length,target.Length);
+                int allowed=Math.Max(2,(parts.Length-1)*2+(maxLen>=10 ? 1 : 0));
+                if(dist>allowed || dist*2>maxLen)throw Invalid();
+            }
             return new MorphLesson{Input=input,Word=word,Parts=parts,Roots=roots};
         }
         static MorphPart Convert(Piece piece,bool historical,string word)
         {
             if(piece==null)throw Invalid();
             string kind;
-            switch(piece.kind)
+            switch((piece.kind??"").Trim().ToLowerInvariant())
             {
                 case "prefix":kind="前缀";break;
                 case "suffix":kind="后缀";break;
@@ -97,24 +123,42 @@ namespace Pisces
                 default:throw Invalid();
             }
             if(historical!=(kind=="词根" || kind=="组合成分"))throw Invalid();
-            string form=Form(piece.form),hint=(piece.gloss??"").Trim();
+            string raw=(piece.form??"").Trim();
+            string form=Form(raw,historical);
+            string hint=(piece.gloss??"").Trim();
             if(hint.Length==0 || hint.Length>100 || hint.Any(Char.IsControl))throw Invalid();
-            return new MorphPart{Form=kind=="前缀" ? form+"-" : kind=="后缀" ? "-"+form : form,Hint=hint,Kind=kind,
-                GeneratedFamily=ReadFamily(piece.related,word)};
+            string display=kind=="前缀" ? form+"-" : kind=="后缀" ? "-"+form :
+                kind=="组合成分" && !form.Contains("/") ? (raw.StartsWith("-",StringComparison.Ordinal) ? "-"+form : raw.EndsWith("-",StringComparison.Ordinal) ? form+"-" : form) : form;
+            return new MorphPart{Form=display,Hint=hint,Kind=kind,GeneratedFamily=ReadFamily(piece.related,word)};
         }
-        static FamilyWord[] ReadFamily(FamilyWord[] entries,string word)
+        static string Field(IDictionary<string,object> map,string name)
         {
-            if(entries==null)throw Invalid();
+            foreach(var pair in map)
+                if(String.Equals(pair.Key,name,StringComparison.OrdinalIgnoreCase))return pair.Value as string;
+            return null;
+        }
+        static FamilyWord[] ReadFamily(object[] entries,string word)
+        {
+            if(entries==null)return new FamilyWord[0];
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase){word};
             var family=new List<FamilyWord>(5);
             foreach(var entry in entries)
             {
-                if(entry==null)continue;
-                string term=LanguageRouting.DictionaryTerm(entry.Word,"en");
-                string gloss=(entry.Gloss??"").Trim();
-                if(term==null || LanguageRouting.Recognize(term,"en","zh")!="en" ||
-                    gloss.Length==0 || gloss.Length>100 || gloss.Any(Char.IsControl))continue;
+                string rawWord=null,rawGloss=null;
+                var map=entry as IDictionary<string,object>;
+                if(map!=null) { rawWord=Field(map,"word"); rawGloss=Field(map,"gloss"); }
+                else if(entry is string) { rawWord=(string)entry; }
+                else continue;
+                string term=LanguageRouting.DictionaryTerm(rawWord,"en");
+                if(term==null || LanguageRouting.Recognize(term,"en","zh")!="en")continue;
                 term=term.Replace('’','\'').Replace('‐','-').Replace('‑','-');
+                string gloss=(rawGloss??"").Trim();
+                if(gloss.Length==0)
+                {
+                    var known=Morphology.English.Entry(term.ToLowerInvariant());
+                    if(known!=null && !String.IsNullOrWhiteSpace(known.Gloss))gloss=known.Gloss;
+                }
+                if(gloss.Length==0 || gloss.Length>100 || gloss.Any(Char.IsControl))continue;
                 if(!seen.Add(term))continue;
                 family.Add(new FamilyWord{Word=term,Gloss=gloss});
                 if(family.Count==5)break;

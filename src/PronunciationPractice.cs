@@ -32,6 +32,12 @@ namespace Pisces
             return ipa!=null && Regex.IsMatch(ipa,@"^/[^/,\r\n]{1,180}/$") ? ipa : null;
         }
 
+        internal static bool IsCompact(string text)
+        {
+            return LanguageRouting.DictionaryTerm(text,"en")!=null ||
+                (LanguageRouting.ShortTerm(text,"en") && !Regex.IsMatch(text.TrimEnd(),@"[.!?]$"));
+        }
+
         internal static ArraySegment<byte> SpeechSegment(byte[] pcm)
         {
             // Trim only the ends. Keep a margin for soft consonants and preserve pauses between words.
@@ -73,10 +79,10 @@ namespace Pisces
             return new ArraySegment<byte>(pcm,start,limit-start);
         }
 
-        internal static async Task<string> Score(string text,string ipa,string readings,byte[] pcm,Action<string> status,CancellationToken token)
+        internal static async Task<Feedback> Score(string text,string ipa,string readings,byte[] pcm,Action<string> status,CancellationToken token)
         {
             var speech=SpeechSegment(pcm);
-            if(speech.Count==0)return "没听清，请点麦克风再读一次。";
+            if(speech.Count==0)return new Feedback {error="short"};
             await gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
@@ -93,7 +99,7 @@ namespace Pisces
             }
         }
 
-        internal static string Exchange(string dir,string text,string ipa,string readings,ArraySegment<byte> pcm,CancellationToken token)
+        internal static Feedback Exchange(string dir,string text,string ipa,string readings,ArraySegment<byte> pcm,CancellationToken token)
         {
             if(worker==null || worker.HasExited)
             {
@@ -109,19 +115,23 @@ namespace Pisces
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(token))
             {
                 deadline.CancelAfter(TimeSpan.FromSeconds(90));
-                using(deadline.Token.Register(delegate { try { current.Kill(); } catch(InvalidOperationException) {} }))
                 try
                 {
-                    var json=new JavaScriptSerializer();
-                    if(readings!=null && readings.Length>4096)readings=readings.Substring(0,4096);
-                    var header=Encoding.UTF8.GetBytes(json.Serialize(new {text=text,ipa=ipa,readings=readings,pcm_bytes=pcm.Count})+"\n");
-                    input.Write(header,0,header.Length);
-                    input.Write(pcm.Array,pcm.Offset,pcm.Count);
-                    input.Flush();
-                    string line=current.StandardOutput.ReadLine();
-                    if(line==null)throw new IOException("评测引擎已退出，请重试。");
-                    var result=json.Deserialize<Feedback>(line);
-                    return result.Label();
+                    using(deadline.Token.Register(delegate { KillWorker(current); }))
+                    {
+                        var json=new JavaScriptSerializer();
+                        if(readings!=null && readings.Length>4096)readings=readings.Substring(0,4096);
+                        var header=Encoding.UTF8.GetBytes(json.Serialize(new {text=text,ipa=ipa,readings=readings,
+                            compact=IsCompact(text),pcm_bytes=pcm.Count})+"\n");
+                        input.Write(header,0,header.Length);
+                        input.Write(pcm.Array,pcm.Offset,pcm.Count);
+                        input.Flush();
+                        string line=current.StandardOutput.ReadLine();
+                        if(line==null)throw new IOException("评测引擎已退出，请重试。");
+                        var result=json.Deserialize<Feedback>(line);
+                        if(result==null)throw new IOException("评测引擎返回了空结果，请重试。");
+                        return result;
+                    }
                 }
                 catch
                 {
@@ -137,9 +147,8 @@ namespace Pisces
         {
             public int score {get;set;}
             public string error {get;set;}
-            public string word {get;set;}
-            public string phone {get;set;}
-            public string omitted {get;set;}
+            public bool single {get;set;}
+            public WordNote[] notes {get;set;}
             public string Label()
             {
                 if(error=="reading")return "无法匹配这个词的指定读音。";
@@ -147,10 +156,34 @@ namespace Pisces
                 if(error=="audio" || error=="short")return "没听清，请靠近麦克风再读一次。";
                 if(error=="no_match")return "没辨认出目标词，请再读一次。";
                 if(error!=null)return "本次评分未完成，请再试一次。";
-                if(phone!=null)return score+" 分  ·  练一练 "+word+" 的 /"+phone+"/";
-                if(omitted!=null)return score+" 分  ·  试试读全 "+omitted;
-                return score+" 分  ·  未发现明显错音";
+                return score+"分";
             }
+            public string ShortLabel()
+            {
+                switch(error)
+                {
+                    case null:return Label();
+                    case "reading":return "未匹配";
+                    case "clipped":return "有爆音";
+                    case "audio":case "short":case "no_match":return "未听清";
+                    default:return "请重试";
+                }
+            }
+        }
+
+        internal sealed class WordNote
+        {
+            public int start {get;set;}
+            public string text {get;set;}
+            public bool omitted {get;set;}
+            public PhoneNote[] phones {get;set;}
+        }
+
+        internal sealed class PhoneNote
+        {
+            public string ipa {get;set;}
+            public string stress {get;set;}
+            public int level {get;set;}
         }
 
         static void ReleaseIdle()
@@ -164,10 +197,17 @@ namespace Pisces
             }
             finally {gate.Release();}
         }
+        static void KillWorker(Process process)
+        {
+            if(process==null)return;
+            try {if(!process.HasExited)process.Kill();}
+            catch(InvalidOperationException) {}
+            catch(System.ComponentModel.Win32Exception) {}
+        }
         static void CloseWorker()
         {
             if(worker==null)return;
-            try {if(!worker.HasExited)worker.Kill();} catch(InvalidOperationException) {}
+            KillWorker(worker);
             try {if(input!=null)input.Dispose();} catch(IOException) {}
             worker.Dispose();worker=null;input=null;
         }

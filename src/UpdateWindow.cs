@@ -17,10 +17,12 @@ namespace Pisces
     {
         UpdateWindow updateWindow;
         bool checkingUpdate,manualUpdate;
+        string updateHint;
         Version skippedUpdate;
         readonly CancellationTokenSource updateLifetime=new CancellationTokenSource();
         void WireUpdates()
         {
+            if(updateHint!=null)Part<TextBlock>("UpdateHint").Text=updateHint;
             Part<Image>("AboutIcon").Source=Icon;
             Part<TextBlock>("AboutVersion").Text="Windows x64  ·  版本 "+GitHubUpdate.Current;
             ((Hyperlink)view.FindName("ProjectLink")).Click+=delegate {ReleaseHtml.OpenLink(new Uri(GitHubUpdate.Repository));};
@@ -28,30 +30,35 @@ namespace Pisces
             Click("AboutCredits",()=>OpenAbout(false));
             Click("AboutLicense",()=>OpenAbout(true));
         }
-        internal async void CheckUpdates(bool manual)
+        void SetUpdateHint(string text)
+        {
+            updateHint=text;
+            if(view!=null)Part<TextBlock>("UpdateHint").Text=text;
+        }
+        internal async void CheckUpdates(bool manual,System.Threading.Tasks.Task<GitHubRelease> lookup=null)
         {
             if(quitting)return;
             if(updateWindow!=null){if(manual)updateWindow.Activate();return;}
             manualUpdate|=manual;
-            var hint=Part<TextBlock>("UpdateHint");
-            if(manual)hint.Text="正在连接 GitHub…";
+            if(manual)SetUpdateHint("正在连接 GitHub…");
             if(checkingUpdate)return;
             checkingUpdate=true;
             try {
-                var release=await GitHubUpdate.Latest(updateLifetime.Token);
+                var release=await (lookup ?? GitHubUpdate.Latest(updateLifetime.Token));
                 if(quitting)return;
                 if(release==null || release.Version<=GitHubUpdate.Current){
-                    hint.Text=release==null?"暂无公开发布版本。":"已是最新版本 "+GitHubUpdate.Current;return;
+                    SetUpdateHint(release==null?"暂无公开发布版本。":"已是最新版本 "+GitHubUpdate.Current);return;
                 }
-                hint.Text="可更新至 "+release.Version;
+                SetUpdateHint("可更新至 "+release.Version);
                 if(!manualUpdate && (Equals(release.Version,skippedUpdate) || GitHubUpdate.Ignored(release.Version)))return;
+                EnsureWorkspace();
                 var dialog=new UpdateWindow(this,view.Resources,release,GitHubUpdate.Current);
                 updateWindow=dialog;
                 dialog.Closed+=delegate {skippedUpdate=release.Version;updateWindow=null;};
                 dialog.Installed+=delegate {quitting=true;Close();Application.Current.Shutdown();};
                 dialog.Show();
             }catch(Exception ex){
-                if(!quitting)hint.Text=ex is OperationCanceledException?"检查更新超时，可稍后重试。":"暂时无法检查更新，可在项目发布页查看。";
+                if(!quitting)SetUpdateHint(ex is OperationCanceledException?"检查更新超时，可稍后重试。":"暂时无法检查更新，可在项目发布页查看。");
             }finally{checkingUpdate=false;manualUpdate=false;}
         }
     }
