@@ -8,6 +8,7 @@ using Forms = System.Windows.Forms;
 namespace Pisces
 {
     internal enum AutoMorphMode { Off, PreferLocal, Always }
+    internal enum EmptySelectionAction { OpenMain, Notify, DoNothing }
     internal enum WordSpeechMode { FollowReading, OfflineReading, VoiceDefault }
 
     internal sealed class Preferences
@@ -18,6 +19,9 @@ namespace Pisces
         public string ActiveId { get; set; }
         public string SelectKey { get; set; }
         public string SnipKey { get; set; }
+        public bool MergeShortcuts { get; set; }
+        public EmptySelectionAction EmptySelection { get; set; }
+        [ScriptIgnore] public string[] ActiveShortcuts { get {return MergeShortcuts ? new[]{SelectKey} : new[]{SelectKey,SnipKey};} }
         public bool ExpandWords { get; set; }
         public AutoMorphMode AutoMorph {get;set;}
         public int ExampleCount { get; set; }
@@ -94,6 +98,7 @@ namespace Pisces
             if(!TranslationLanguage.Supports(FirstLanguage) || !TranslationLanguage.Supports(SecondLanguage))
                 throw new ArgumentException("请选择第一语言和第二语言。");
             if(FirstLanguage==SecondLanguage)throw new ArgumentException("请选择两种不同的翻译语言。");
+            if(!Enum.IsDefined(typeof(EmptySelectionAction),EmptySelection))EmptySelection=EmptySelectionAction.OpenMain;
             if(!Enum.IsDefined(typeof(AutoMorphMode),AutoMorph))AutoMorph=AutoMorphMode.Off;
             if(!Enum.IsDefined(typeof(WordSpeechMode),WordSpeech))WordSpeech=WordSpeechMode.FollowReading;
             if(EnglishSpeechVoice!="loongandy_v3")EnglishSpeechVoice=null;

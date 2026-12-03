@@ -52,12 +52,12 @@ namespace Pisces
         {
             var brush=new SolidColorBrush(Color.FromArgb(a,r,g,b));brush.Freeze();return brush;
         }
-        internal void Fallback()
+        internal void SetOpaqueMaterial(double tone)
         {
-            underGlow.Visibility=transparency ? Visibility.Visible : Visibility.Collapsed;
-            Surface.Material=transparency ? Brush(28,34,42,154) :
-                SystemParameters.HighContrast ? SystemColors.WindowBrush : Brush(246,248,251,255);
-            SetTone(transparency ? 1 : 0);
+            underGlow.Visibility=Visibility.Collapsed;
+            Surface.Material=SystemParameters.HighContrast ? SystemColors.WindowBrush :
+                tone>=.5 ? Brush(28,34,42,255) : Brush(246,248,251,255);
+            SetTone(tone);
         }
         internal void Present(WriteableBitmap image,int width,int height,double tone)
         {

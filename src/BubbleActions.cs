@@ -31,13 +31,14 @@ namespace Pisces
         static readonly TimeSpan MinimumStartupRing=TimeSpan.FromMilliseconds(320);
         bool holdStartupRing;
         TimeSpan? firstStartupRingFrame;
-        readonly SolidColorBrush actionInk=new SolidColorBrush();
+        readonly SolidColorBrush actionInk=LiveInk();
         BubbleGlass actionFinish;
         Grid actionBody;
         readonly ScaleTransform actionScale=new ScaleTransform();
         AnimationClock actionEnter;
         Drawing.Rectangle actionBounds;
-        long actionOpenedAt,actionLastFrame,actionLastChange;
+        long actionLastChange;
+        bool actionNeedsUpload;
         bool actionRevealed;
         GlassRenderer actionGlass;
         WriteableBitmap actionImage;
@@ -160,8 +161,7 @@ namespace Pisces
             ReleaseActionWindow();
             actionMenu.PopupAnimation=PopupAnimation.None;
             UpdateMenuActions();
-            actionFinish.Fallback();
-            SetActionInk(transparency ? 1 : 0);
+            if(!transparency){actionFinish.SetOpaqueMaterial(systemTone);SetActionInk(systemTone);}
             actionMenu.IsOpen=true;
         }
         void SetActionInk(double tone)
@@ -173,8 +173,7 @@ namespace Pisces
         {
             BackdropSampler.RegisterPopup(actionHandle);
             if(!transparency){RevealActions();return;}
-            actionOpenedAt=Stopwatch.GetTimestamp();
-            actionGlass=new GlassRenderer(actionHandle,motion,RefreshActionGlass,PresentActionGlass);
+            actionGlass=new GlassRenderer(motion,RefreshActionGlass,PresentActionGlass);
             if(actionFrames==null)
             {
                 actionFrames=new DispatcherTimer(DispatcherPriority.Input);
@@ -186,30 +185,31 @@ namespace Pisces
         {
             if(actionGlass==null || !actionMenu.IsOpen || actionBounds.IsEmpty)return;
             var size=actionBody.RenderSize;
-            long now=Stopwatch.GetTimestamp();
             var area=Drawing.Rectangle.Intersect(ShadowBounds(actionBounds),Forms.Screen.FromRectangle(actionBounds).Bounds);
             actionGlass.Request(actionBounds,(int)Math.Round(size.Width),(int)Math.Round(size.Height),area);
-            if(!actionRevealed && now-actionOpenedAt>Stopwatch.Frequency*2)RevealActions();
         }
         void PresentActionGlass(Drawing.Rectangle sampled,int w,int h,LiquidLens lens,bool changed)
         {
             if(!actionMenu.IsOpen || actionGlass==null || actionBounds!=sampled)return;
             long now=Stopwatch.GetTimestamp();
-            if(lens==null)
-            {
-                if(actionImage!=null && now-actionLastFrame>Stopwatch.Frequency)
-                {
-                    actionImage=null;actionGlass.DiscardMaterial();actionFinish.Fallback();SetActionInk(1);
-                }
-                return;
-            }
-            actionLastFrame=now;
-            if(actionImage==null || actionImage.PixelWidth!=w || actionImage.PixelHeight!=h)
+            bool resized=actionImage==null || actionImage.PixelWidth!=w || actionImage.PixelHeight!=h;
+            if(resized)
             {
                 actionImage=new WriteableBitmap(w,h,96,96,PixelFormats.Pbgra32,null);
                 changed=true;
             }
-            if(changed){actionImage.WritePixels(new Int32Rect(0,0,w,h),lens.Pixels,w*4,0);actionLastChange=now;}
+            if(changed || actionNeedsUpload)
+            {
+                if(!resized && !actionImage.TryLock(new Duration(TimeSpan.Zero)))
+                {
+                    actionNeedsUpload=true;
+                    actionFrames.Interval=ActiveInterval;
+                    return;
+                }
+                try {actionImage.WritePixels(new Int32Rect(0,0,w,h),lens.Pixels,w*4,0);}
+                finally {if(!resized)actionImage.Unlock();}
+                actionNeedsUpload=false;actionLastChange=now;
+            }
             actionFinish.Present(actionImage,w,h,lens.Tone);
             SetActionInk(lens.Tone);
             var interval=lens.Tone==(lens.Dark ? 1 : 0) && now-actionLastChange>Stopwatch.Frequency/8 ? IdleInterval : ActiveInterval;

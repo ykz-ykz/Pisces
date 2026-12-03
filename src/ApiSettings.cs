@@ -270,10 +270,14 @@ namespace Pisces
                 string mode=edited.ModeFor(model);
                 picker.SelectedValue=options.ContainsKey(mode)?mode:"default";
                 picker.IsEnabled=model.Length>0 && options.Count>1;
+                string guidance=protocol==ThinkingProtocol.Toggle ? "日常翻译建议关闭思考。遇到错译或格式问题时，可以开启。" :
+                    protocol==ThinkingProtocol.Gemini ? "日常翻译建议选「低」。遇到错译或格式问题时，可以提高一档。" :
+                    "日常翻译建议选「关闭」或「低」。遇到错译或格式问题时，可以提高一档。";
                 Part<TextBlock>("ThinkingHint").Text=protocol==ThinkingProtocol.TranslationOnly
-                    ?"此模型需要专用翻译接口。当前划词流程可选 qwen-flash。"
-                    : protocol==ThinkingProtocol.Budget ? "低、中、高分别最多使用 512、2048、8192 个思考 token，具体支持取决于模型。"
-                    : "档位按模型分别保存。选「跟随模型」使用服务商默认设置。";
+                    ? "此模型需要专用翻译接口。当前划词流程可选 qwen-flash。"
+                    : guidance+"\n"+(protocol==ThinkingProtocol.Budget
+                        ? "低、中、高分别最多使用 512、2048、8192 个思考 token，具体支持取决于模型。"
+                        : "档位按模型分别保存。「跟随模型」使用服务商默认设置。");
             }
             finally {updatingThinking=false;}
         }

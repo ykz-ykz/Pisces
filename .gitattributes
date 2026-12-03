@@ -4,3 +4,4 @@ THIRD-PARTY-NOTICES.md -text
 *.dll binary
 *.zip binary
 *.ico binary
+deploy/update-mirror/* text eol=lf

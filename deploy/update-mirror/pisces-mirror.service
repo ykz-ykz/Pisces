@@ -1,0 +1,17 @@
+[Unit]
+Description=Sync Pisces releases from GitHub
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=pisces-mirror
+Group=pisces-mirror
+ExecStart=/usr/bin/python3 /opt/pisces-mirror/sync.py
+TimeoutStartSec=3min
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/pisces-mirror
+UMask=0022

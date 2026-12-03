@@ -58,10 +58,11 @@ namespace Pisces
             ShowUsageDepth(false,false);
             Part<ScrollViewer>("UsageOverview").ScrollToTop();
             UsageHistory.Local.Changed+=OnUsageChanged;
-            RecentStore.Local.Changed+=OnUsageChanged;
+            RecentStore.Local.Changed+=OnRecentUsageChanged;
             usageClock.Start();RefreshUsageHistory();
             Part<ComboBox>("UsageMonth").Focus();
         }
+        void OnRecentUsageChanged(string id){OnUsageChanged();}
         void OnUsageChanged()
         {
             if(!Dispatcher.HasShutdownStarted)Dispatcher.BeginInvoke(new Action(delegate {
@@ -187,7 +188,7 @@ namespace Pisces
             if(!UsageOpen)return;
             historyRevision++;usageClock.Stop();usageChanges.Stop();
             UsageHistory.Local.Changed-=OnUsageChanged;
-            RecentStore.Local.Changed-=OnUsageChanged;
+            RecentStore.Local.Changed-=OnRecentUsageChanged;
             Part<Grid>("UsagePanel").Visibility=Visibility.Collapsed;
             Part<ListBox>("UsageRows").ItemsSource=null;
             Part<ItemsControl>("UsageModels").ItemsSource=null;

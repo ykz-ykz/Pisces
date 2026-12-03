@@ -27,18 +27,33 @@ namespace Pisces
             if(info.ProductName!="Pisces" || new Version(info.FileMajorPart,info.FileMinorPart,info.FileBuildPart)!=version)
                 throw new InvalidDataException("文件的产品或版本信息与发布说明不匹配。");
         }
-        internal static async Task Prepare(GitHubRelease release,IProgress<int> progress,CancellationToken cancel)
+        internal static async Task DownloadVerified(GitHubRelease release,string staged,IProgress<int> progress,CancellationToken cancel)
         {
             var asset=release.Asset;
             if(asset==null)throw new InvalidDataException("此版本缺少可校验的 Pisces.exe，可在 GitHub 查看发布详情。");
+            string digest=asset.digest.Substring(7);
+            try {
+                await GitHubUpdate.Download(asset,staged,progress,cancel,true).ConfigureAwait(false);
+                await Task.Run(()=>Verify(staged,digest,release.Version),cancel).ConfigureAwait(false);
+                return;
+            } catch(Exception e){
+                cancel.ThrowIfCancellationRequested();
+                if(!UpdateMirror.CanRetry(e))throw;
+                File.Delete(staged);
+            }
+            if(progress!=null)progress.Report(0);
+            await GitHubUpdate.Download(asset,staged,progress,cancel,false).ConfigureAwait(false);
+            await Task.Run(()=>Verify(staged,digest,release.Version),cancel).ConfigureAwait(false);
+        }
+        internal static async Task Prepare(GitHubRelease release,IProgress<int> progress,CancellationToken cancel)
+        {
             string id=Guid.NewGuid().ToString("N");
             using(var current=Process.GetCurrentProcess()){
                 string target=current.MainModule.FileName, staged=Staged(target,id);
-                string digest=asset.digest.Substring(7);
                 bool handedOff=false;
                 try {
-                    await GitHubUpdate.Download(asset,staged,progress,cancel).ConfigureAwait(false);
-                    await Task.Run(()=>Verify(staged,digest,release.Version),cancel).ConfigureAwait(false);
+                    await DownloadVerified(release,staged,progress,cancel).ConfigureAwait(false);
+                    string digest=release.Asset.digest.Substring(7);
                     cancel.ThrowIfCancellationRequested();
                     string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Pisces","Updater");
                     Directory.CreateDirectory(folder);

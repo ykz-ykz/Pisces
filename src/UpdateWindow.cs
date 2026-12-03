@@ -40,7 +40,7 @@ namespace Pisces
             if(quitting)return;
             if(updateWindow!=null){if(manual)updateWindow.Activate();return;}
             manualUpdate|=manual;
-            if(manual)SetUpdateHint("正在连接 GitHub…");
+            if(manual)SetUpdateHint("正在检查更新…");
             if(checkingUpdate)return;
             checkingUpdate=true;
             try {
@@ -115,7 +115,7 @@ namespace Pisces
             installing=true;
             foreach(string name in new[]{"SkipOnce","SkipVersion","Install"})Find<Button>(name).IsEnabled=false;
             try {
-                Status("正在从 GitHub 下载安装包…");
+                Status("正在下载安装包…");
                 using(var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3)))
                     await UpdateInstall.Prepare(release,new Progress<int>(p=>Status(p==100?"正在校验并准备重启…":"正在下载  "+p+"%")),timeout.Token);
                 finished=true;

@@ -55,8 +55,16 @@ namespace Pisces
     }
     internal sealed class RecentChoice
     {
-        public string Id {get;set;}
-        public string Title {get;set;}
+        readonly Lazy<string> preview;
+        public string Id {get;private set;}
+        public string Title {get;private set;}
+        public string Preview {get{return preview.Value;}}
+        internal RecentChoice(string id,string title,RecentStore store)
+        {
+            Id=id;Title=title;
+            preview=new Lazy<string>(()=>store.Preview(id));
+        }
+        public override string ToString(){return Title;}
     }
     internal sealed class RecentStore
     {
@@ -64,7 +72,7 @@ namespace Pisces
         readonly string directory;
         readonly object gate=new object();
         readonly Dictionary<string,RecentTranslation> unsaved=new Dictionary<string,RecentTranslation>();
-        internal event Action Changed;
+        internal event Action<string> Changed;
         internal RecentStore(string directory){this.directory=directory;}
         static JavaScriptSerializer Json(){return new JavaScriptSerializer{MaxJsonLength=Int32.MaxValue};}
         internal void Save(RecentTranslation record)
@@ -81,7 +89,7 @@ namespace Pisces
                 catch(IOException){unsaved[record.Id]=record;}
                 catch(UnauthorizedAccessException){unsaved[record.Id]=record;}
             }
-            var notify=Changed;if(notify!=null)notify();
+            var notify=Changed;if(notify!=null)notify(record.Id);
         }
         internal RecentChoice[] Choices()
         {
@@ -94,7 +102,7 @@ namespace Pisces
                     var parts=id.Split(new[]{'-'},3);
                     DateTime time;
                     if(parts.Length==3 && TryUtcTime(parts[0],out time))
-                        list.Add(new RecentChoice {Id=id,Title=time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")+"   "+parts[2]});
+                        list.Add(new RecentChoice(id,time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")+"   "+parts[2],this));
                 }
                 return list.ToArray();
             }
@@ -127,6 +135,27 @@ namespace Pisces
                 if(memoryOnly)return item;
                 return Json().Deserialize<RecentTranslation>(File.ReadAllText(Path.Combine(directory,id+".json")));
             }
+        }
+        internal static bool ReadFailure(Exception ex)
+        {
+            return ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException ||
+                ex is InvalidOperationException || ex is FormatException || ex is OverflowException;
+        }
+        internal string Preview(string id)
+        {
+            try{
+                bool memoryOnly;
+                var row=Load(id,out memoryOnly);
+                if(row!=null && row.Blocks!=null){
+                    foreach(var block in row.Blocks){
+                        if(block==null)continue;
+                        string text=String.IsNullOrWhiteSpace(block.Original)?block.Translated:block.Original;
+                        if(!String.IsNullOrWhiteSpace(text))
+                            return System.Text.RegularExpressions.Regex.Replace(text.Substring(0,Math.Min(160,text.Length)),@"\s+"," ").Trim();
+                    }
+                }
+                return "无正文";
+            }catch(Exception ex){if(!ReadFailure(ex))throw;return "无法读取正文";}
         }
     }
 }

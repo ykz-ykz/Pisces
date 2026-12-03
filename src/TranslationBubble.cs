@@ -70,9 +70,18 @@ namespace Pisces
         readonly Grid layout;
         readonly StackPanel loadingDots;
         readonly ScrollViewer translationText;
-        readonly SolidColorBrush primaryInk=new SolidColorBrush(), secondaryInk=new SolidColorBrush(),
-            mutedInk=new SolidColorBrush();
+        // WPF may freeze brushes reachable from a template or a text decoration.
+        // A constant binding keeps the shared palette writable across theme changes.
+        static SolidColorBrush LiveInk()
+        {
+            var brush=new SolidColorBrush();
+            BindingOperations.SetBinding(brush,Brush.OpacityProperty,new Binding { Source=1d,Mode=BindingMode.OneWay });
+            return brush;
+        }
+        readonly SolidColorBrush primaryInk=LiveInk(), secondaryInk=LiveInk(), mutedInk=LiveInk();
         double inkTone=-1;
+        readonly double systemTone=Equals(Microsoft.Win32.Registry.GetValue(
+            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1),0) ? 1 : 0;
         long nextDragPaint;
         readonly DispatcherTimer copyFeedback = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
         readonly DispatcherTimer frames = new DispatcherTimer(DispatcherPriority.Input) { Interval=ActiveInterval };
@@ -92,10 +101,11 @@ namespace Pisces
         bool needsUpload;
         Rect steadyViewport=Rect.Empty;
         int stableFrames;
-        long lastGlassFrame,firstFrameRequested,lastMaterialChange;
+        long lastMaterialChange;
         bool firstLayoutReady,revealed;
         static readonly TimeSpan ActiveInterval = TimeSpan.FromMilliseconds(15);
-        static readonly TimeSpan IdleInterval = TimeSpan.FromMilliseconds(52);
+        // Match the quiet capture cadence; hover and drag events have their own input path.
+        static readonly TimeSpan IdleInterval = TimeSpan.FromMilliseconds(200);
         bool closing,exitFinished;
         TaskCompletionSource<bool> captureHide;
         internal bool ClosingNow { get { return closing; } }
@@ -288,7 +298,7 @@ namespace Pisces
             meter.Foreground=cross.Stroke=chevron.Stroke=dots.Stroke=speaker.Stroke=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : mutedInk;
             Resources["PiscesScrollInk"]=line.Foreground;
             TextElement.SetForeground(definitions,line.Foreground);
-            Fallback();
+            if(!transparency){finish.SetOpaqueMaterial(systemTone);SetInk(systemTone);}
             ShowLoading();
             SizeChanged+=delegate { Place(); };
             LocationChanged+=delegate { if(!dragging) RefreshGlass(); };
@@ -305,7 +315,7 @@ namespace Pisces
                 firstLayoutReady=true;
                 if(transparency)
                 {
-                    glass=new GlassRenderer(host.Handle, motion, delegate {
+                    glass=new GlassRenderer(motion, delegate {
                         if (!IsVisible) return;
                         SetFrameClock(frames);
                         RefreshGlass();
@@ -322,7 +332,7 @@ namespace Pisces
                     previousTap=false;FinishWordClick(false);
                     EndPointer();SetFrameClock(null);finish.StopGlint();
                     ResetAppearance(0);
-                    firstFrameRequested=0;revealed=false;
+                    revealed=false;
                     if(glass!=null)glass.Pause();
                     FinishCaptureHide();
                 }
@@ -626,11 +636,6 @@ namespace Pisces
             practiceAmber.Color=Blend(Color.FromRgb(111,76,0),Color.FromRgb(246,204,92),t);
             mutedInk.Color=IconInk(tone);
         }
-        void Fallback()
-        {
-            finish.Fallback();
-            SetInk(transparency ? 1 : 0);
-        }
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
@@ -783,8 +788,6 @@ namespace Pisces
             if(requestedBounds.IsEmpty) return;
             long now=Stopwatch.GetTimestamp();
             bool tracking=dragFrames || (dragging && now-lastDragMove<Stopwatch.Frequency/12);
-            bool first=firstFrameRequested==0 && !revealed;
-            if(first)firstFrameRequested=Stopwatch.GetTimestamp();
             var area=requestedBounds;
             if(tracking && revealed)area=DragCaptureArea(area,previous);
             else if(revealed && visible.Size!=body.Target)
@@ -806,13 +809,6 @@ namespace Pisces
             steadyViewport=revealed && !tracking && visible.Size==body.Target ? visible : Rect.Empty;
             glass.Request(requestedBounds,w,h,area,tracking,
                 revealed && visible.Size!=body.Target);
-            // With an unavailable capture surface the translation must remain reachable.
-            if(!revealed && Stopwatch.GetTimestamp()-firstFrameRequested>Stopwatch.Frequency*2)
-            {
-                glassImage=null;
-                Fallback();
-                RevealMaterial();
-            }
         }
         Drawing.Rectangle DragCaptureArea(Drawing.Rectangle face,Drawing.Rectangle previous)
         {
@@ -864,19 +860,7 @@ namespace Pisces
                 needsUpload = true;
                 return;
             }
-            if(lens == null)
-            {
-                // Keep the last frame through a short device transition. If a surface
-                // stays unavailable, reveal the current desktop through a tinted pane.
-                if(glassImage!=null && Stopwatch.GetTimestamp()-lastGlassFrame>Stopwatch.Frequency)
-                {
-                    glassImage=null;
-                    glass.DiscardMaterial();
-                    Fallback();
-                }
-                return;
-            }
-            lastGlassFrame=Stopwatch.GetTimestamp();
+            long lastGlassFrame=Stopwatch.GetTimestamp();
             // Allocate for the end of the current animation, rather than a maximally expanded dictionary.
             int targetW=(Math.Max(w,(int)Math.Ceiling(body.Target.Width))+31)/32*32;
             int targetH=(Math.Max(h,(int)Math.Ceiling(body.Target.Height))+31)/32*32;
@@ -885,10 +869,12 @@ namespace Pisces
             if(resized)glassImage=new WriteableBitmap(targetW,targetH,96,96,PixelFormats.Pbgra32,null);
             if(changed || resized || needsUpload)
             {
-                bool tryUpload=dragFrames && !resized;
+                // Let the compositor finish its existing frame without stalling input.
+                bool tryUpload=!resized;
                 if(tryUpload && !glassImage.TryLock(new Duration(TimeSpan.Zero)))
                 {
                     needsUpload=true;
+                    if(!dragFrames)SetFrameClock(frames);
                     return;
                 }
                 try { glassImage.WritePixels(new Int32Rect(0,0,w,h),lens.Pixels,w*4,0); }

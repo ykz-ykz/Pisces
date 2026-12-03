@@ -14,7 +14,7 @@ namespace Pisces
     {
         TextBlock practiceLabel,practicePrompt,compactStatus;
         Span scoredLine,scoredIpa;
-        readonly SolidColorBrush practiceRed=new SolidColorBrush(),practiceAmber=new SolidColorBrush();
+        readonly SolidColorBrush practiceRed=LiveInk(),practiceAmber=LiveInk();
         CancellationTokenSource recording,practiceJob;
         Task captureStopped;
         bool compactPractice,waitingToPlay;

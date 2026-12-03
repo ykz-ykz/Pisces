@@ -259,6 +259,24 @@ namespace Pisces
         }
         bool ReadBackdrop(int[] source,Rectangle crop,Size tile)
         {
+            if(crop.Width==width && crop.Height==height && crop.X>=0 && crop.Y>=0 &&
+                crop.Right<=tile.Width && crop.Bottom<=tile.Height)
+            {
+                // Native-size frames need no coordinate mapping or interpolation.
+                bool different=first;
+                for(int y=0;y<height;y++)
+                {
+                    int src=(crop.Y+y)*tile.Width+crop.X,dest=y*stride;
+                    for(int x=0;x<width;x++)
+                    {
+                        int rgb=source[src+x]&0xffffff;
+                        if(sharp[dest+x]!=rgb){different=true;sharp[dest+x]=rgb;}
+                    }
+                    sharp[dest+width]=sharp[dest+width-1];
+                }
+                if(different)Array.Copy(sharp,(height-1)*stride,sharp,height*stride,stride);
+                return different;
+            }
             if(sourceWidth!=crop.Width || sourceLeft!=crop.X || tileWidth!=tile.Width)
             {
                 sourceWidth=crop.Width;sourceLeft=crop.X;tileWidth=tile.Width;
@@ -330,9 +348,9 @@ namespace Pisces
         {
             return Update(source,new Rectangle(0,0,sw,sh),new Size(sw,sh));
         }
-        public bool Update(int[] source,Rectangle crop,Size tile)
+        public bool Update(int[] source,Rectangle crop,Size tile,bool readBackdrop=true)
         {
-            bool changed=ReadBackdrop(source,crop,tile);
+            bool changed=readBackdrop && ReadBackdrop(source,crop,tile);
             long now=Stopwatch.GetTimestamp();
             if(changed)
             {

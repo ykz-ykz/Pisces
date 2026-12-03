@@ -59,12 +59,12 @@ namespace Pisces
             FitWorkspace(Width);UpdateWorkspace();
             foreach(var name in new[]{"HomeScroll","Scroll","UsageOverview"})
                 new ReaderScroll(Part<ScrollViewer>(name));
-            foreach(var name in new[]{"UsageRows","RecentBlocks","ModelChoices"})
+            foreach(var name in new[]{"UsageRows","RecentRecords","ModelChoices"})
                 WireListScroll(Part<ListBox>(name));
-            foreach(var name in new[]{"AutoMorphPicker","ProfilePicker","ThinkingPicker","FirstLanguagePicker","SecondLanguagePicker",
-                "SpeechSource","SpeechRegion","EnglishSpeechVoice","WordSpeechPicker","SpeechKeyProfiles","UsageMonth","RecentPicker"})
+            foreach(var name in new[]{"EmptySelectionPicker","AutoMorphPicker","ProfilePicker","ThinkingPicker","FirstLanguagePicker","SecondLanguagePicker",
+                "SpeechSource","SpeechRegion","EnglishSpeechVoice","WordSpeechPicker","SpeechKeyProfiles","UsageMonth"})
                 WirePicker(Part<ComboBox>(name));
-            foreach(var name in new[]{"ExpandWords","ShowTokenUsage","AutoStart"})
+            foreach(var name in new[]{"MergeShortcuts","ExpandWords","ShowTokenUsage","AutoStart"})
                 WireSwitch(Part<CheckBox>(name));
         }
 

@@ -16,6 +16,7 @@ namespace Pisces
     {
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, Keys key);
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr window, int id);
+        [DllImport("dwmapi.dll")] internal static extern int DwmFlush();
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
         [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flag);
@@ -70,6 +71,11 @@ namespace Pisces
             }
             catch (InvalidOperationException) { }
             catch (COMException) { }
+            if(result==null && !password && !focusedEditor)
+            {
+                Reading officeSelection;
+                if(OfficeSelection.TryRead(window,cursor,expandWords,token,out officeSelection))return officeSelection;
+            }
             if(result==null && !password && Native.GetForegroundWindow()==window && Native.GetAncestor(Native.WindowFromPoint(cursor),2)==window)
             {
                 try { result=Search(automation.ElementFromPoint(new tagPOINT { x=cursor.X, y=cursor.Y }),walker,window,expandWords,checkedDocuments,out password); }

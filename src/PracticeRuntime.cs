@@ -16,6 +16,55 @@ namespace Pisces
     {
         internal static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Pisces","Practice");
         const string Version="en-1.1.7-r1";
+        static readonly object installGate=new object();
+        static Task<string> installing;
+        static Action<string> observers;
+        static string latestStatus;
+
+        // Installation belongs to the app. Each recording owns only its wait and UI callbacks.
+        internal static async Task<string> ForRecording(Action<string> status,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Task<string> work;
+            lock(installGate)
+            {
+                if(installing==null || installing.IsCompleted)
+                {
+                    latestStatus=null;
+                    installing=StartInstall();
+                }
+                work=installing;
+                observers+=status;
+                if(latestStatus!=null)status(latestStatus);
+            }
+            try
+            {
+                var canceled=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using(token.Register(()=>canceled.TrySetResult(true)))
+                {
+                    await Task.WhenAny(work,canceled.Task).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    return await work.ConfigureAwait(false);
+                }
+            }
+            finally {lock(installGate)observers-=status;}
+        }
+        static Task<string> StartInstall()
+        {
+            var task=Task.Run(()=>Prepare(Root,ReportInstall,CancellationToken.None));
+            // The last window can close before a network failure is delivered.
+            task.ContinueWith(t=>t.Exception.Handle(e=>true),CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted|TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+            return task;
+        }
+        static void ReportInstall(string message)
+        {
+            lock(installGate)
+            {
+                latestStatus=message;
+                if(observers!=null)observers(message);
+            }
+        }
 
         static Stream Resource(string name)
         {
@@ -96,12 +145,12 @@ namespace Pisces
                     {
                         token.ThrowIfCancellationRequested();
                         if(ex is InvalidDataException)File.Delete(file);
-                        if(deadline.IsCancellationRequested)throw new IOException("下载超时，进度已保留。",ex);
+                        if(deadline.IsCancellationRequested)throw new IOException(new Uri(url).Host+" 下载超时，进度已保留。",ex);
                         if(!(ex is HttpRequestException || ex is InvalidDataException || ex is IOException))throw;
                         if(attempt!=0)
                         {
                             if(ex is InvalidDataException)throw;
-                            throw new IOException("下载中断，请检查网络后重试。",ex);
+                            throw new IOException(new Uri(url).Host+" 下载中断，进度已保留。请检查网络后重试。",ex);
                         }
                     }
                     await Task.Delay(350,token).ConfigureAwait(false);

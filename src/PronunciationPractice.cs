@@ -87,7 +87,7 @@ namespace Pisces
             try
             {
                 idle.Change(Timeout.Infinite,Timeout.Infinite);
-                string dir=await PracticeRuntime.Prepare(PracticeRuntime.Root,status,token).ConfigureAwait(false);
+                string dir=await PracticeRuntime.ForRecording(status,token).ConfigureAwait(false);
                 status("正在本机评分…");
                 return await Task.Run(()=>Exchange(dir,text,ipa,readings,speech,token),token).ConfigureAwait(false);
             }

@@ -219,9 +219,8 @@ namespace Pisces
             if(field==null)return null;
             string text=field.Text,selected=field.SelectedText;
             if(String.IsNullOrWhiteSpace(selected))return null;
-            if(selected.Length>SelectionCapture.MaxSelection){
-                tips.Show("选区超过 "+SelectionCapture.MaxSelection+" 字，请缩短后再翻译。",field,0,0,2500);return null;
-            }
+            if(selected.Length>SelectionCapture.MaxSelection)
+                throw new ArgumentException("选区超过 "+SelectionCapture.MaxSelection+" 字，请缩短后再翻译。");
             int start=field.SelectionStart,end=Math.Min(text.Length,start+field.SelectionLength);
             var begin=field.GetPositionFromCharIndex(start);
             var last=field.GetPositionFromCharIndex(end);

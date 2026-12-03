@@ -1,0 +1,10 @@
+location = /pisces/latest.json {
+    alias /var/lib/pisces-mirror/public/latest.json;
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+}
+location ^~ /pisces/assets/ {
+    alias /var/lib/pisces-mirror/public/assets/;
+    default_type application/octet-stream;
+    autoindex off;
+}

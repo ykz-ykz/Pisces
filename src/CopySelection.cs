@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -59,22 +60,25 @@ namespace Pisces
         [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint format,IntPtr data);
         [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClipboardFormatName(uint format,StringBuilder name,int capacity);
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
         [DllImport("ole32.dll")] static extern IntPtr OleDuplicateData(IntPtr data,ushort format,uint flags);
         [DllImport("kernel32.dll")] static extern UIntPtr GlobalSize(IntPtr data);
         [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr data);
         [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr data);
         [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr data);
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr data);
+        [DllImport("gdi32.dll",CharSet=CharSet.Unicode)] static extern IntPtr CopyEnhMetaFile(IntPtr data,string file);
+        [DllImport("ole32.dll")] static extern void ReleaseStgMedium(ref System.Runtime.InteropServices.ComTypes.STGMEDIUM medium);
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int ex,string cls,string title,int style,int x,int y,int w,int h,IntPtr parent,IntPtr menu,IntPtr module,IntPtr param);
         [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);
 
-        static string ClassName(IntPtr hwnd)
+        internal static string ClassName(IntPtr hwnd)
         {
             var name=new StringBuilder(80);
             Native.GetClassName(hwnd,name,name.Capacity);
             return name.ToString();
         }
-        static IntPtr FocusIn(IntPtr window)
+        internal static IntPtr FocusIn(IntPtr window)
         {
             if(window!=Native.GetForegroundWindow())return IntPtr.Zero;
             var g=new GuiInfo {size=Marshal.SizeOf(typeof(GuiInfo))};
@@ -195,12 +199,21 @@ namespace Pisces
             return GetClipboardSequenceNumber()!=previous;
         }
 
+        internal static string ReadClipboardText()
+        {
+            if(!ClipboardSnapshot.Open(IntPtr.Zero,300))throw new InvalidOperationException("剪贴板正被占用，请稍后再试。");
+            Func<string> toText;
+            try {toText=ClipboardSnapshot.CaptureText();}
+            finally {CloseClipboard();}
+            return toText();
+        }
+
         sealed class ClipboardSnapshot : IDisposable
         {
             sealed class Item { public uint Format; public IntPtr Data; }
             readonly List<Item> items=new List<Item>();
             internal uint Sequence;
-            static bool Open(IntPtr owner,int timeout)
+            internal static bool Open(IntPtr owner,int timeout)
             {
                 var clock=Stopwatch.StartNew();
                 do {if(OpenClipboard(owner))return true;Thread.Sleep(8);} while(clock.ElapsedMilliseconds<timeout);
@@ -214,33 +227,43 @@ namespace Pisces
                     long bytes=0;
                     for(uint f=EnumClipboardFormats(0);f!=0;f=EnumClipboardFormats(f))
                     {
-                        // Owner-drawn, OLE virtual files, private/GDI handles and
-                        // metafiles cannot be round-tripped as ordinary global bytes.
-                        if(f==3 || f==14 || (f>=0x80 && f<0xc000))return false;
+                        if(f>=0x80 && f<0xc000)return false;
+                        string format=null;
                         if(f>=0xc000)
                         {
                             var name=new StringBuilder(256);GetClipboardFormatName(f,name,name.Capacity);
-                            string format=name.ToString();
-                            if(format=="DataObject" || format=="Ole Private Data" || format=="FileContents")return false;
+                            format=name.ToString();
+                            // These describe the old OLE server. Replaying them as bytes
+                            // would refer to an invalid object once the clipboard changes.
+                            if(format=="DataObject" || format=="Ole Private Data")continue;
+                            if(format=="FileContents" || format=="FileGroupDescriptorW" || format=="FileGroupDescriptor")return false;
                         }
                         var handle=GetClipboardData(f);
-                        if(handle==IntPtr.Zero)return false;
-                        if(f!=2 && f!=9)
+                        // Some OLE sources advertise legacy presentations that they
+                        // never render (e.g. Native alongside a working Embed Source).
+                        if(handle==IntPtr.Zero)
+                        {
+                            if(format=="Native" || format=="ObjectLink")continue;
+                            return false;
+                        }
+                        if(f!=2 && f!=3 && f!=9 && f!=14)
                         {
                             var length=GlobalSize(handle).ToUInt64();
                             if(length==0 || length>64*1024*1024 || (bytes+=(long)length)>64*1024*1024)return false;
                         }
-                        var copy=OleDuplicateData(handle,(ushort)f,2);
+                        var copy=f==14 ? CopyEnhMetaFile(handle,null) : OleDuplicateData(handle,(ushort)f,2);
                         if(copy==IntPtr.Zero)return false;
                         items.Add(new Item{Format=f,Data=copy});
                     }
-                    Sequence=GetClipboardSequenceNumber();return true;
+                    Sequence=GetClipboardSequenceNumber();
+                    return items.Count>0 || EnumClipboardFormats(0)==0;
                 }
                 finally {CloseClipboard();}
             }
             internal string TakeCopyAndRestore(IntPtr owner,int app,int renderer,bool appFrameHost)
             {
                 if(!Open(owner,350))return null;
+                Func<string> toText;
                 try
                 {
                     var clipOwner=GetClipboardOwner();
@@ -250,7 +273,7 @@ namespace Pisces
                         (!appFrameHost && clipOwner!=IntPtr.Zero && writer!=app && writer!=renderer))return null;
                     // Holding the lock across verification, read and restore keeps
                     // another application's newer clipboard from being overwritten.
-                    try {return ReadUnicode();}
+                    try {toText=CaptureText();}
                     finally
                     {
                         bool restored=EmptyClipboard();
@@ -264,6 +287,74 @@ namespace Pisces
                     }
                 }
                 finally {CloseClipboard();}
+                return toText();
+            }
+            internal static Func<string> CaptureText()
+            {
+                string plain=ReadUnicode();
+                if(!String.IsNullOrEmpty(plain))return ()=>plain;
+                var html=ReadPayload(RegisterClipboardFormat("HTML Format"));
+                var rtf=html==null ? ReadPayload(RegisterClipboardFormat("Rich Text Format")) : null;
+                // Parse after restoring and unlocking the clipboard.
+                return delegate {
+                    if(html!=null)return HtmlText(html);
+                    if(rtf==null)return null;
+                    try
+                    {
+                        using(var stream=new MemoryStream(rtf,false))
+                        using(var box=new System.Windows.Forms.RichTextBox {DetectUrls=false})
+                        {
+                            box.LoadFile(stream,System.Windows.Forms.RichTextBoxStreamType.RichText);
+                            return box.Text;
+                        }
+                    }
+                    catch(ArgumentException){return null;}
+                };
+            }
+            static byte[] ReadPayload(uint format)
+            {
+                if(!IsClipboardFormatAvailable(format))return null;
+                var handle=GetClipboardData(format);
+                if(handle==IntPtr.Zero)return null;
+                ulong size=GlobalSize(handle).ToUInt64();
+                if(size==0 || size>8*1024*1024)return null;
+                var pointer=GlobalLock(handle);
+                if(pointer==IntPtr.Zero)return null;
+                try
+                {
+                    var bytes=new byte[(int)size];
+                    Marshal.Copy(pointer,bytes,0,bytes.Length);
+                    return bytes;
+                }
+                finally {GlobalUnlock(handle);}
+            }
+            static string HtmlText(byte[] bytes)
+            {
+                string header=Encoding.ASCII.GetString(bytes,0,Math.Min(bytes.Length,1024));
+                int start=HtmlOffset(header,"StartFragment:"),end=HtmlOffset(header,"EndFragment:");
+                string html;
+                if(start>=0 && end>=start && end<=bytes.Length)html=Encoding.UTF8.GetString(bytes,start,end-start);
+                else
+                {
+                    html=Encoding.UTF8.GetString(bytes).TrimEnd('\0');
+                    const string begin="<!--StartFragment-->",finish="<!--EndFragment-->";
+                    start=html.IndexOf(begin,StringComparison.OrdinalIgnoreCase);
+                    end=html.IndexOf(finish,StringComparison.OrdinalIgnoreCase);
+                    if(start>=0 && end>=start+begin.Length)html=html.Substring(start+begin.Length,end-start-begin.Length);
+                    else if((start=html.IndexOf('<'))>=0)html=html.Substring(start);
+                    else return null;
+                }
+                EmbeddedHtmlParser.EnsureLoaded();
+                return ClipboardHtml.PlainText(html);
+            }
+            static int HtmlOffset(string header,string key)
+            {
+                int pos=header.IndexOf(key,StringComparison.OrdinalIgnoreCase);
+                if(pos<0)return -1;
+                int start=pos+key.Length,end=start;
+                while(end<header.Length && header[end]>='0' && header[end]<='9')end++;
+                int value;
+                return int.TryParse(header.Substring(start,end-start),out value) ? value : -1;
             }
             static string ReadUnicode()
             {
@@ -285,7 +376,15 @@ namespace Pisces
                 foreach(var item in items)
                     if(item.Data!=IntPtr.Zero)
                     {
-                        if(item.Format==2 || item.Format==9)DeleteObject(item.Data);
+                        if(item.Format==3 || item.Format==14)
+                        {
+                            var medium=new System.Runtime.InteropServices.ComTypes.STGMEDIUM {
+                                tymed=item.Format==3 ? System.Runtime.InteropServices.ComTypes.TYMED.TYMED_MFPICT :
+                                    System.Runtime.InteropServices.ComTypes.TYMED.TYMED_ENHMF,
+                                unionmember=item.Data};
+                            ReleaseStgMedium(ref medium);
+                        }
+                        else if(item.Format==2 || item.Format==9)DeleteObject(item.Data);
                         else GlobalFree(item.Data);
                     }
             }

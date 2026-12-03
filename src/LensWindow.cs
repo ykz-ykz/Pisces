@@ -28,6 +28,10 @@ namespace Pisces
         TextBox question;
         TextBlock status;
         string startupNotice;
+        internal Action<string> ShortcutUnavailable;
+        readonly System.Windows.Threading.DispatcherTimer shortcutRetry=new System.Windows.Threading.DispatcherTimer {
+            Interval=TimeSpan.FromSeconds(3) };
+        string shortcutNotice;
         double parkedScroll;
         Reading reading;
         BitmapImage screenshot;
@@ -41,7 +45,7 @@ namespace Pisces
         bool capturing, editing, quitting, showSource;
         FrozenScreen frozenScreen;
         Snip activeSnip;
-        bool openAfterCapture, settingsAfterCapture;
+        bool openAfterCapture, settingsAfterCapture, snipAfterCapture;
         static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(93, 76, 146));
         static readonly Brush Tint = new SolidColorBrush(Color.FromRgb(232, 226, 244));
         static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(102, 101, 121));
@@ -111,12 +115,7 @@ namespace Pisces
             });
             Click("Config", Settings);
             WireUsage();
-            Click("OpenRecent",OpenRecent);
-            Click("CloseRecent",CloseRecent);
-            Click("Resume",delegate{CloseRecent();ShowReader();});
-            Part<ComboBox>("RecentPicker").SelectionChanged+=delegate{
-                if(RecentOpen && !updatingRecent)LoadRecent();
-            };
+            WireRecent();
             Click("Save", SaveSettings);
             Click("Cancel",delegate {if(!CancelServiceAddition())CloseSettings();});
             Click("Copy", CopyTranslation);
@@ -139,7 +138,7 @@ namespace Pisces
             };
             PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
                 if(RecentOpen){
-                    if(e.Key==Key.Escape && !Part<ComboBox>("RecentPicker").IsDropDownOpen){CloseRecent();e.Handled=true;}
+                    if(e.Key==Key.Escape){BackInRecent();e.Handled=true;}
                     return;
                 }
                 if(UsageOpen){
@@ -151,7 +150,7 @@ namespace Pisces
                     Part<ComboBox>("SpeechKeyProfiles").IsDropDownOpen ||
                     Part<ComboBox>("ProfilePicker").IsDropDownOpen || Part<ComboBox>("FirstLanguagePicker").IsDropDownOpen ||
                     Part<ComboBox>("SecondLanguagePicker").IsDropDownOpen || Part<ComboBox>("SpeechSource").IsDropDownOpen ||
-                    Part<ComboBox>("SpeechRegion").IsDropDownOpen || Part<ComboBox>("ThinkingPicker").IsDropDownOpen || Part<ComboBox>("AutoMorphPicker").IsDropDownOpen || Part<ComboBox>("ExampleCountPicker").IsDropDownOpen) return;
+                    Part<ComboBox>("SpeechRegion").IsDropDownOpen || Part<ComboBox>("ThinkingPicker").IsDropDownOpen || Part<ComboBox>("AutoMorphPicker").IsDropDownOpen || Part<ComboBox>("ExampleCountPicker").IsDropDownOpen || Part<ComboBox>("EmptySelectionPicker").IsDropDownOpen) return;
                 var mods = Keyboard.Modifiers;
                 if (mods==ModifierKeys.None && e.Key == Key.Escape) {
                     if(!CancelServiceAddition()){SuspendSettings();Part<Button>("Config").Focus();}
@@ -171,11 +170,19 @@ namespace Pisces
             host = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             host.AddHook(WindowMessage);
             AttachAboutMenu(host.Handle);
-            foreach(var name in new[]{preferences.SelectKey, preferences.SnipKey})
-                if (!Reserve(name)) {
-                    startupNotice=name+" 已被占用，可在设置中更换。";
-                    if(status!=null)status.Text=startupNotice;
-                }
+            shortcutRetry.Tick+=delegate{RegisterConfiguredShortcuts();};
+            RegisterConfiguredShortcuts();
+        }
+        void RegisterConfiguredShortcuts()
+        {
+            var missing=preferences.ActiveShortcuts.Where(key=>!Reserve(key)).ToArray();
+            string notice=missing.Length==0 ? null : String.Join("、",missing)+" 已被占用，可在设置中更换。";
+            shortcutRetry.IsEnabled=notice!=null;
+            if(notice==shortcutNotice)return;
+            if(status!=null && (notice!=null || status.Text==shortcutNotice))
+                status.Text=notice ?? startupNotice ?? ApiHint();
+            shortcutNotice=notice;
+            if(notice!=null && ShortcutUnavailable!=null)ShortcutUnavailable(notice);
         }
         bool Reserve(string name)
         {
@@ -189,7 +196,7 @@ namespace Pisces
         }
         void ReleaseUnused()
         {
-            foreach(var name in registered.Keys.Where(n => n!=preferences.SelectKey && n!=preferences.SnipKey).ToArray())
+            foreach(var name in registered.Keys.Except(preferences.ActiveShortcuts).ToArray())
             {
                 Native.UnregisterHotKey(host.Handle,registered[name]);
                 registered.Remove(name);
@@ -210,8 +217,10 @@ namespace Pisces
             System.Windows.Automation.AutomationProperties.SetName(modelButton,modelAction);
             Part<Button>("Config").ToolTip=api==null?"设置 · 暂无 API":"设置 · "+api.Name+" / "+api.Model;
             Part<TextBlock>("SelectHint").Text = preferences.SelectKey;
-            Part<TextBlock>("SnipHint").Text = preferences.SnipKey;
-            Part<Button>("NewSnip").ToolTip = "截图翻译 · " + preferences.SnipKey;
+            string snip=preferences.MergeShortcuts ? preferences.SelectKey : preferences.SnipKey;
+            Part<TextBlock>("SnipHint").Text=snip;
+            Part<Button>("NewSnip").ToolTip=preferences.MergeShortcuts ? "截图翻译 · 未选中文字时按 "+snip : "截图翻译 · "+snip;
+            Part<TextBlock>("SelectDescription").Text=preferences.MergeShortcuts ? "选中文字就翻译，没选中文字就进入截图。" : "选中文字后按快捷键。";
         }
         IntPtr WindowMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
@@ -290,7 +299,7 @@ namespace Pisces
             CloseUsageHistory();
             Part<Grid>("Home").Visibility = Visibility.Visible;
             Part<Grid>("Reader").Visibility = Visibility.Collapsed;
-            var unavailable = new[]{preferences.SelectKey,preferences.SnipKey}.FirstOrDefault(n=>!registered.ContainsKey(n));
+            var unavailable = preferences.ActiveShortcuts.FirstOrDefault(n=>!registered.ContainsKey(n));
             status.Text = unavailable!=null ? unavailable+" 已被占用，可在设置中更换。" :
                 ApiHint();
             UpdateControls();
@@ -320,14 +329,10 @@ namespace Pisces
                 next.History.Add(Reading.Turn("model_output",familyWord.Gloss));
             }
             var source=bubbles.Values.Concat(new[]{reading}).FirstOrDefault(r=>r!=null && r.MatchesText(next)) ?? next;
-            if(!keepSource)ReplaceReading(source);
+            if(!keepSource && (!showPopup || !IsVisible))ReplaceReading(source);
             if(source.Result!=null && next.Image==null)
                 RecentStore.Local.Save(RecentTranslation.Text(familyWord==null?"本地复用":"词族翻译",next,source.Result));
-            if(showPopup)
-            {
-                if(IsVisible && !keepSource && next.Image==null && !editing && !UsageOpen && !RecentOpen)Hide();
-                ShowBubble(source,point,parent,familyWord!=null);
-            }
+            if(showPopup)ShowBubble(source,point,parent,familyWord!=null);
             if(next.Image!=null){CloseUsageHistory();Reveal(true);}
             if(source.Result==null)await SendFor(source,null);
         }
@@ -426,124 +431,131 @@ namespace Pisces
             token.ThrowIfCancellationRequested();
             return answer;
         }
+        bool ScreenshotWhenEmpty(Window source=null)
+        {
+            if(preferences.MergeShortcuts)return true;
+            if(preferences.EmptySelection==EmptySelectionAction.OpenMain)RequestOpen(false);
+            else if(preferences.EmptySelection==EmptySelectionAction.Notify)
+                WorkspaceSelection.Notice(source,"没有选中文字。请先选中要翻译的文字。");
+            return false;
+        }
+        async Task<Reading> ReadExternalSelection(IntPtr window,System.Drawing.Point point)
+        {
+            bool expand=preferences.ExpandWords;
+            bool copyKey=registered.ContainsKey("Ctrl+C"),insertKey=registered.ContainsKey("Ctrl+Insert");
+            using(var capture=new CancellationTokenSource())
+            {
+                try
+                {
+                    var token=capture.Token;
+                    var read=Task.Run(()=>SelectionCapture.ReadForHotkey(window,point,expand,token,copyKey,insertKey));
+                    var completed=await Task.WhenAny(read,Task.Delay(5000,token));
+                    if(Native.GetForegroundWindow()!=window)return null;
+                    if(completed!=read)
+                        throw new InvalidOperationException("读取选区超时，请重试。");
+                    return await read;
+                }
+                finally {capture.Cancel();}
+            }
+        }
         async Task CaptureSource(CaptureKind kind,IntPtr hotkeyWindow=default(IntPtr),System.Drawing.Point? hotkeyPoint=null)
         {
-            bool image=kind==CaptureKind.Screenshot;
-            if(kind==CaptureKind.Selection && !capturing && !quitting){
-                IntPtr foreground=Native.GetForegroundWindow();
-                var cursorPoint=hotkeyPoint ?? Forms.Cursor.Position;
-                var visibleBubbles=bubbleOrder.Where(b=>b.IsVisible && !b.ClosingNow).ToArray();
-                var activeBubble=visibleBubbles.FirstOrDefault(b=>b.OpenedAt(cursorPoint) && b.ActiveWordSelection()!=null)
-                    ?? visibleBubbles.FirstOrDefault(b=>new WindowInteropHelper(b).Handle==foreground && b.ActiveWordSelection()!=null);
-                if(activeBubble!=null)
+            if(quitting)return;
+            var foreground=Native.GetForegroundWindow();
+            var point=hotkeyPoint ?? Forms.Cursor.Position;
+            if(kind==CaptureKind.Selection && hotkeyWindow!=IntPtr.Zero && hotkeyWindow!=foreground)return;
+            if(capturing)
+            {
+                if(kind==CaptureKind.Selection && frozenScreen!=null && !frozenScreen.IsDisposed && foreground==frozenScreen.Handle)
                 {
-                    var bubbleWord=activeBubble.ActiveWordSelection();
-                    if(bubbleWord!=null)
-                    {
-                        var bounds=activeBubble.ScreenBounds;
-                        await StartTranslation(bubbleWord,new System.Drawing.Point(bounds.Left+bounds.Width/2,bounds.Top+bounds.Height/2),activeBubble,true);
-                        return;
-                    }
-                }
-                var local=host!=null && host.Handle==foreground ? (Window)this :
-                    about!=null && new WindowInteropHelper(about).Handle==foreground?(Window)about:
-                    updateWindow!=null && new WindowInteropHelper(updateWindow).Handle==foreground?updateWindow:null;
-                if(local!=null && (hotkeyWindow==IntPtr.Zero || hotkeyWindow==foreground)){
                     Reading selected;
-                    try {selected=WorkspaceSelection.Read(local,foreground,hotkeyPoint??Forms.Cursor.Position,preferences.ExpandWords);}
-                    catch(ArgumentException ex){WorkspaceSelection.Notice(local,ex.Message);return;}
-                    if(selected!=null)await StartTranslation(selected,selected.Anchor.Value,null,true,keepSource:true);
-                    else if(local==this && !UsageOpen && !RecentOpen && !(Keyboard.FocusedElement is PasswordBox))
-                    {
-                        SuspendSettings();ShowHome();
-                    }
-                    return;
+                    try {selected=frozenScreen.ReadPanelSelection(preferences.ExpandWords);}
+                    catch(ArgumentException ex){WorkspaceSelection.Notice(null,ex.Message);return;}
+                    if(selected!=null)await StartTranslation(selected,selected.Anchor.Value,null,true);
+                    else if(ScreenshotWhenEmpty()){snipAfterCapture=true;frozenScreen.Close();}
                 }
-            }
-            if(!quitting && kind==CaptureKind.Selection && frozenScreen!=null && !frozenScreen.IsDisposed && hotkeyWindow==frozenScreen.Handle &&
-                hotkeyWindow==Native.GetForegroundWindow()){
-                var selection=frozenScreen.ReadPanelSelection(preferences.ExpandWords);
-                if(selection!=null)await StartTranslation(selection,selection.Anchor.Value,null,true,keepSource:editing);
                 return;
             }
-            if (capturing || quitting) return;
-            capturing = true;
-            bool visible = IsVisible;
-            var hiddenForScreenshot = new Tuple<TranslationBubble,System.Drawing.Rectangle>[0];
-            Reading next = null;
+            capturing=true;
+            Reading next=null;
+            var hiddenForScreenshot=new Tuple<TranslationBubble,System.Drawing.Rectangle>[0];
+            TranslationBubble parent=null;
+            bool keepSource=false;
             try
             {
-                if (image)
+                if(kind==CaptureKind.Selection)
+                {
+                    var visible=bubbleOrder.Where(b=>b.IsVisible && !b.ClosingNow);
+                    parent=visible.FirstOrDefault(b=>b.OpenedAt(point) && b.ActiveWordSelection()!=null)
+                        ?? visible.FirstOrDefault(b=>new WindowInteropHelper(b).Handle==foreground);
+                    Window local=host!=null && host.Handle==foreground ? (Window)this :
+                        about!=null && new WindowInteropHelper(about).Handle==foreground ? (Window)about :
+                        updateWindow!=null && new WindowInteropHelper(updateWindow).Handle==foreground ? updateWindow : null;
+                    if(parent!=null)
+                    {
+                        next=parent.ActiveWordSelection();
+                        var bounds=parent.ScreenBounds;
+                        point=new System.Drawing.Point(bounds.Left+bounds.Width/2,bounds.Top+bounds.Height/2);
+                    }
+                    else if(local!=null)
+                    {
+                        try {next=WorkspaceSelection.Read(local,foreground,point,preferences.ExpandWords);}
+                        catch(ArgumentException ex){WorkspaceSelection.Notice(local,ex.Message);return;}
+                        keepSource=true;
+                    }
+                    else
+                    {
+                        next=await ReadExternalSelection(foreground,point);
+                        if(quitting || foreground!=Native.GetForegroundWindow())return;
+                    }
+                    if(next==null)
+                    {
+                        if(!ScreenshotWhenEmpty(local))return;
+                        kind=CaptureKind.Screenshot;
+                    }
+                }
+                if(kind==CaptureKind.Screenshot)
                 {
                     hiddenForScreenshot=bubbleOrder.Where(b=>b.IsVisible && !b.ClosingNow)
                         .Select(b=>Tuple.Create(b,b.ScreenBounds)).ToArray();
-                    var hidden=Task.WhenAll(hiddenForScreenshot.Select(item=>item.Item1.HideForCapture()));
-                    if(!editing || host.Handle!=(hotkeyWindow==IntPtr.Zero?Native.GetForegroundWindow():hotkeyWindow))Hide();
-                    await Task.WhenAll(hidden,Task.Delay(200));
-                    if (quitting) return;
-                    using (var picker = new Snip())
+                    if(hiddenForScreenshot.Length>0)
+                    {
+                        await Task.WhenAll(hiddenForScreenshot.Select(item=>item.Item1.HideForCapture()));
+                        await Task.Run(()=>Native.DwmFlush());
+                    }
+                    if(quitting)return;
+                    using(var picker=new Snip())
                     {
                         activeSnip=picker;
-                        if (picker.ShowDialog() == Forms.DialogResult.OK && !quitting)
-                        {
+                        if(picker.ShowDialog()==Forms.DialogResult.OK && !quitting)
                             frozenScreen=new FrozenScreen(picker.SelectedScreen,picker.TakeScreenCopy(),picker.SelectedArea,preferences.FirstLanguage,preferences.SecondLanguage,TranslateScreen){
                                 ShowUsage=preferences.ShowTokenUsage,SelectKey=preferences.SelectKey};
-                        }
                         activeSnip=null;
                     }
                     if(frozenScreen!=null)
                     {
-                        // Release other monitors as soon as the picker hands off its frozen frame.
                         var bounds=frozenScreen.MonitorBounds;
                         foreach(var item in hiddenForScreenshot)
                             if(bubbleOrder.Contains(item.Item1) && !item.Item1.ClosingNow && !bounds.IntersectsWith(item.Item2))item.Item1.Show();
-                        if(visible && Forms.Screen.FromHandle(host.Handle).Bounds!=bounds)Show();
                         frozenScreen.Show();
                         await frozenScreen.ClosedTask;
-                        if(visible && !quitting && !IsVisible)Show();
-                        return;
                     }
-                    if (visible && !quitting) Reveal(false);
                     return;
                 }
-                else if(kind==CaptureKind.ClipboardText)
+                if(kind==CaptureKind.ClipboardText)
                 {
                     string value;
-                    try { value=Clipboard.GetText(); }
-                    catch(System.Runtime.InteropServices.ExternalException) { throw new InvalidOperationException("剪贴板正被占用，请稍后再试。"); }
-                    if(String.IsNullOrWhiteSpace(value)) throw new InvalidOperationException("请先在原应用中复制要翻译的文字。");
-                    if(value.Length>SelectionCapture.MaxSelection) throw new ArgumentException("复制的文字超过 4096 字符，请缩短后重试。");
-                    next=new Reading { Selection=value, Before="", After="", UsageActivity="剪贴板翻译" };
+                    try {value=await Task.Run(()=>CopySelection.ReadClipboardText());}
+                    catch(System.Runtime.InteropServices.ExternalException){throw new InvalidOperationException("剪贴板正被占用，请稍后再试。");}
+                    if(String.IsNullOrWhiteSpace(value))throw new InvalidOperationException("请先在原应用中复制要翻译的文字。");
+                    if(value.Length>SelectionCapture.MaxSelection)throw new ArgumentException("复制的文字超过 4096 字符，请缩短后重试。");
+                    next=new Reading {Selection=value,Before="",After="",UsageActivity="剪贴板翻译"};
                 }
-                else
-                {
-                    var window = hotkeyWindow==IntPtr.Zero ? Native.GetForegroundWindow() : hotkeyWindow;
-                    if(window!=Native.GetForegroundWindow())return;
-                    var point = hotkeyPoint ?? Forms.Cursor.Position;
-                    bool expand = preferences.ExpandWords;
-                    using(var capture=new CancellationTokenSource())
-                    {
-                        try
-                        {
-                            var token=capture.Token;
-                            bool ctrlCReserved=registered.ContainsKey("Ctrl+C"),ctrlInsertReserved=registered.ContainsKey("Ctrl+Insert");
-                            var read = Task.Run(() => SelectionCapture.ReadForHotkey(window,point,expand,token,ctrlCReserved,ctrlInsertReserved));
-                            var completed = await Task.WhenAny(read,Task.Delay(5000,token));
-                            if (Native.GetForegroundWindow() != window) return;
-                            if (completed != read) throw new InvalidOperationException("读取选区超时，请重试或按 " + preferences.SnipKey + " 截图。");
-                            next = await read;
-                        }
-                        finally { capture.Cancel(); }
-                    }
-                    if (next == null) { SuspendSettings();ShowHome();return; }
-                }
-                if (quitting) return;
             }
-            catch (Exception ex)
+            catch(Exception ex)
             {
-                Reveal(false);
-                status.Text = ex is ArgumentException || ex is InvalidOperationException ? ex.Message : "读取失败，请重选或使用截图。";
-                if(editing)WorkspaceSelection.Notice(this,status.Text);
+                string message=ex is ArgumentException || ex is InvalidOperationException ? ex.Message : "读取失败，请重选或使用截图。";
+                WorkspaceSelection.Notice(IsVisible ? this : null,message);
                 return;
             }
             finally
@@ -554,17 +566,26 @@ namespace Pisces
                     if(!frozenScreen.IsDisposed)frozenScreen.Dispose();
                     frozenScreen=null;
                 }
-                capturing = false;
+                capturing=false;
                 foreach(var item in hiddenForScreenshot)
                     if(!quitting && bubbleOrder.Contains(item.Item1) && !item.Item1.ClosingNow && !item.Item1.IsVisible)item.Item1.Show();
-                if (openAfterCapture)
+                if(openAfterCapture)
                 {
-                    bool settings = settingsAfterCapture;
-                    openAfterCapture = settingsAfterCapture = false;
+                    bool settings=settingsAfterCapture;
+                    openAfterCapture=settingsAfterCapture=snipAfterCapture=false;
                     QueueOpen(settings);
                 }
+                else if(snipAfterCapture && !quitting)
+                {
+                    snipAfterCapture=false;
+                    QueueSnip();
+                }
             }
-            await StartTranslation(next,next.Anchor ?? Forms.Cursor.Position,null,true,keepSource:editing);
+            if(next!=null && !quitting)await StartTranslation(next,parent==null ? next.Anchor ?? point : point,parent,true,keepSource:keepSource);
+        }
+        void QueueSnip()
+        {
+            Dispatcher.BeginInvoke(new Action(()=>CaptureFromTray(true,IntPtr.Zero,Forms.Cursor.Position)));
         }
         void QueueOpen(bool settings)
         {
@@ -625,11 +646,16 @@ namespace Pisces
                 if (screenshot != null) paper.Children.Add(new Image { Source = screenshot, Stretch = Stretch.Uniform });
                 else
                 {
-                    var source = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 16, LineHeight = 26 };
-                    source.Inlines.Add(new Run(reading.Before) { Foreground = Muted });
+                    var paragraph = new Paragraph { Margin = new Thickness(0), LineHeight = 26 };
+                    paragraph.Inlines.Add(new Run(reading.Before) { Foreground = Muted });
                     var selected = new Run(reading.Selection) { Background = Tint, Foreground = Accent };
-                    source.Inlines.Add(selected);
-                    source.Inlines.Add(new Run(reading.After) { Foreground = Muted });
+                    paragraph.Inlines.Add(selected);
+                    paragraph.Inlines.Add(new Run(reading.After) { Foreground = Muted });
+                    var source = new RichTextBox(new FlowDocument(paragraph) { PagePadding = new Thickness(0) }) {
+                        IsReadOnly = true, FontSize = 16, Padding = new Thickness(0), BorderThickness = new Thickness(0),
+                        Background = Brushes.Transparent, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+                    };
                     paper.Children.Add(source);
                     Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(delegate {
                         if (showSource && source.IsLoaded) selected.BringIntoView();
@@ -834,6 +860,8 @@ namespace Pisces
             OpenSpeechSettings();
             Part<ComboBox>("FirstLanguagePicker").SelectedValue=preferences.FirstLanguage;
             Part<ComboBox>("SecondLanguagePicker").SelectedValue=preferences.SecondLanguage;
+            Part<CheckBox>("MergeShortcuts").IsChecked=preferences.MergeShortcuts;
+            Part<ComboBox>("EmptySelectionPicker").SelectedIndex=(int)preferences.EmptySelection;
             RefreshShortcutButtons();
             Part<CheckBox>("ExpandWords").IsChecked = preferences.ExpandWords;
             Part<ComboBox>("AutoMorphPicker").SelectedIndex=(int)preferences.AutoMorph;
@@ -855,6 +883,7 @@ namespace Pisces
                 next.FirstLanguage=Part<ComboBox>("FirstLanguagePicker").SelectedValue as string;
                 next.SecondLanguage=Part<ComboBox>("SecondLanguagePicker").SelectedValue as string;
                 next.ExpandWords=Part<CheckBox>("ExpandWords").IsChecked==true;
+                next.EmptySelection=(EmptySelectionAction)Part<ComboBox>("EmptySelectionPicker").SelectedIndex;
                 next.AutoMorph=(AutoMorphMode)Part<ComboBox>("AutoMorphPicker").SelectedIndex;
                 next.ExampleCount=Part<ComboBox>("ExampleCountPicker").SelectedIndex==1 ? 2 : 1;
                 next.ShowTokenUsage=Part<CheckBox>("ShowTokenUsage").IsChecked==true;
@@ -865,7 +894,7 @@ namespace Pisces
                 next.WordSpeech=(WordSpeechMode)Part<ComboBox>("WordSpeechPicker").SelectedIndex;
                 try {next.Validate();}
                 catch(ArgumentException) { LocateSettingsError(next);throw; }
-                foreach (var name in new[]{next.SelectKey,next.SnipKey})
+                foreach (var name in next.ActiveShortcuts)
                     if (!Reserve(name)) {
                         FocusSetting("Keys",name==next.SelectKey?"SelectShortcut":"SnipShortcut");
                         throw new ArgumentException(name+" 已被占用或被系统保留，请换一个组合键。");
@@ -884,7 +913,7 @@ namespace Pisces
             }
             catch (ArgumentException ex) { Part<TextBlock>("SettingsError").Text = ex.Message; }
             catch { Part<TextBlock>("SettingsError").Text = "保存失败，请检查账户配置目录权限。"; }
-            finally { ReleaseUnused(); }
+            finally { ReleaseUnused();RegisterConfiguredShortcuts(); }
         }
         void CloseSettings()
         {
@@ -914,6 +943,7 @@ namespace Pisces
         }
         protected override void OnClosed(EventArgs e)
         {
+            shortcutRetry.Stop();
             StopShortcutRecording();
             updateLifetime.Cancel();
             updateLifetime.Dispose();

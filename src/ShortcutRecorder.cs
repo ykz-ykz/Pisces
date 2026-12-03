@@ -108,6 +108,13 @@ namespace Pisces
 
         void WireShortcutRecorder()
         {
+            var merge=Part<CheckBox>("MergeShortcuts");
+            RoutedEventHandler changeMode=delegate {
+                if(draft==null)return;
+                draft.MergeShortcuts=merge.IsChecked==true;
+                RefreshShortcutButtons();
+            };
+            merge.Checked+=changeMode;merge.Unchecked+=changeMode;
             foreach(string name in new[]{"SelectShortcut","SnipShortcut"})
             {
                 var button=Part<Button>(name);
@@ -163,7 +170,9 @@ namespace Pisces
                 }
                 Native.UnregisterHotKey(host.Handle,probe);
             }
-            if(value.Name==(selection?draft.SnipKey:draft.SelectKey))
+            if(draft.MergeShortcuts && selection && value.Name==draft.SnipKey)
+                draft.SnipKey=draft.SelectKey;
+            else if(value.Name==(selection?draft.SnipKey:draft.SelectKey))
             {
                 RefreshShortcutButtons(value.Name+" 已用于"+(selection?"截图翻译":"划词翻译")+"。");
                 Part<Button>("SwapShortcuts").Visibility=Visibility.Visible;return;
@@ -173,12 +182,14 @@ namespace Pisces
         }
         void RefreshShortcutButtons(string hint=ShortcutInstructions)
         {
+            Part<StackPanel>("SeparateShortcuts").Visibility=draft.MergeShortcuts ? Visibility.Collapsed : Visibility.Visible;
+            Part<Label>("SelectShortcutLabel").Content=draft.MergeShortcuts ? "划词和截图" : "划词翻译";
             PaintShortcut(Part<Button>("SelectShortcut"),draft.SelectKey,false);
             PaintShortcut(Part<Button>("SnipShortcut"),draft.SnipKey,false);
             Part<TextBlock>("ShortcutHint").Text=hint;
             Part<Button>("SwapShortcuts").Visibility=Visibility.Collapsed;
         }
-        static void PaintShortcut(Button button,string keys,bool listening)
+        void PaintShortcut(Button button,string keys,bool listening)
         {
             var row=new WrapPanel {VerticalAlignment=VerticalAlignment.Center};
             foreach(string key in keys.Split(new[]{'+'},StringSplitOptions.RemoveEmptyEntries))
@@ -193,7 +204,7 @@ namespace Pisces
                 Margin=new Thickness(4,0,1,0),FontSize=12};
             action.SetResourceReference(TextBlock.ForegroundProperty,"Accent");
             row.Children.Add(action);button.Content=row;
-            string label=button.Name=="SelectShortcut"?"划词翻译":"截图翻译";
+            string label=button.Name=="SelectShortcut"?(draft.MergeShortcuts?"划词和截图":"划词翻译"):"截图翻译";
             AutomationProperties.SetName(button,label+"，"+action.Text+" "+keys);
         }
     }

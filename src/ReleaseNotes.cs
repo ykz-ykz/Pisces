@@ -13,9 +13,10 @@ using HtmlAgilityPack;
 
 namespace Pisces
 {
-    internal static class ReleaseNotes
+    internal static class EmbeddedHtmlParser
     {
-        static ReleaseNotes()
+        internal static void EnsureLoaded() { }
+        static EmbeddedHtmlParser()
         {
             using(var stream=typeof(ReleaseNotes).Assembly.GetManifestResourceStream("Pisces.HtmlParser"))
             using(var buffer=new MemoryStream()){
@@ -26,8 +27,12 @@ namespace Pisces
                 };
             }
         }
+    }
+    internal static class ReleaseNotes
+    {
         internal static FlowDocument Render(GitHubRelease release)
         {
+            EmbeddedHtmlParser.EnsureLoaded();
             var doc=new FlowDocument {PagePadding=new Thickness(0),FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI"),
                 FontSize=13,Foreground=BrushesForNotes.Text};
             if(String.IsNullOrWhiteSpace(release.body_html))

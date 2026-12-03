@@ -56,6 +56,24 @@ namespace Pisces
         }
         internal static async Task<GitHubRelease> Latest(CancellationToken cancel)
         {
+            using(var attempt=CancellationTokenSource.CreateLinkedTokenSource(cancel)){
+                attempt.CancelAfter(TimeSpan.FromSeconds(4));
+                try {
+                    using(var response=await http.GetAsync(UpdateMirror.Root+"/latest.json",attempt.Token).ConfigureAwait(false)){
+                        response.EnsureSuccessStatusCode();
+                        var release=UpdateMirror.Read(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+                        cancel.ThrowIfCancellationRequested();
+                        return release;
+                    }
+                } catch(Exception e){
+                    cancel.ThrowIfCancellationRequested();
+                    if(!UpdateMirror.CanRetry(e))throw;
+                }
+            }
+            return await GitHubLatest(cancel).ConfigureAwait(false);
+        }
+        static async Task<GitHubRelease> GitHubLatest(CancellationToken cancel)
+        {
             using(var req=new HttpRequestMessage(HttpMethod.Get,"https://api.github.com/repos/ykz-ykz/Pisces/releases/latest")){
                 req.Headers.Accept.ParseAdd("application/vnd.github.full+json");
                 using(var response=await http.SendAsync(req,cancel).ConfigureAwait(false)){
@@ -67,26 +85,36 @@ namespace Pisces
                 }
             }
         }
-        internal static async Task Download(ReleaseAsset asset,string path,IProgress<int> progress,CancellationToken cancel)
+        internal static async Task Download(ReleaseAsset asset,string path,IProgress<int> progress,CancellationToken cancel,bool mirror)
         {
-            var uri=new Uri(asset.browser_download_url);
+            using(var attempt=CancellationTokenSource.CreateLinkedTokenSource(cancel)){
+                if(mirror)attempt.CancelAfter(TimeSpan.FromSeconds(5));
+                await DownloadFrom(asset,path,progress,attempt,mirror).ConfigureAwait(false);
+            }
+        }
+        static async Task DownloadFrom(ReleaseAsset asset,string path,IProgress<int> progress,CancellationTokenSource attempt,bool mirror)
+        {
+            var cancel=attempt.Token;
+            var uri=new Uri(mirror?UpdateMirror.Root+"/assets/"+asset.digest.Substring(7).ToLowerInvariant()+"/Pisces.exe":asset.browser_download_url);
             for(int redirects=0;redirects<5;redirects++){
                 using(var response=await http.GetAsync(uri,HttpCompletionOption.ResponseHeadersRead,cancel).ConfigureAwait(false)){
                     if((int)response.StatusCode>=300 && (int)response.StatusCode<400){
                         var next=response.Headers.Location;
-                        if(next==null)break;
+                        if(mirror || next==null)break;
                         uri=new Uri(uri,next);
                         if(uri.Scheme!="https" || !uri.IsDefaultPort || uri.UserInfo.Length!=0 ||
                             !(uri.Host=="github.com" || uri.Host.EndsWith(".githubusercontent.com",StringComparison.OrdinalIgnoreCase)))break;
                         continue;
                     }
                     response.EnsureSuccessStatusCode();
+                    if(mirror)attempt.CancelAfter(TimeSpan.FromSeconds(12));
                     using(var input=await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                     using(cancel.Register(input.Dispose))
                     using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true)){
                         var buf=new byte[65536];int n,last=-1;long bytes=0;
                         try {
                             while((n=await input.ReadAsync(buf,0,buf.Length,cancel).ConfigureAwait(false))>0){
+                                if(mirror)attempt.CancelAfter(TimeSpan.FromSeconds(12));
                                 bytes+=n;if(bytes>asset.size)throw new InvalidDataException("安装包大小不匹配。");
                                 await output.WriteAsync(buf,0,n,cancel).ConfigureAwait(false);
                                 int percent=(int)(bytes*100/asset.size);
@@ -99,7 +127,7 @@ namespace Pisces
                     return;
                 }
             }
-            throw new InvalidDataException("GitHub 未返回可用的安装包下载地址。");
+            throw new InvalidDataException("更新源未返回可用的安装包下载地址。");
         }
         static string IgnoreFile {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Pisces","ignored-update.txt");}}
         internal static bool Ignored(Version version)

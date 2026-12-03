@@ -28,18 +28,20 @@ namespace Pisces
             Add("打开 Pisces",Command.Open);Add("最近翻译",Command.Recent);Add("Token 用量记录",Command.Usage);
             Add("截图翻译",Command.Snip);Add("翻译已复制的文字",Command.Clipboard);Add("关于与致谢",Command.About);Add("退出",Command.Exit);
             tray.DoubleClick+=delegate{Open(false);};
+            tray.BalloonTipClicked+=delegate{Open(true);};
             tray.Visible=true;
             if(!background)return;
             CreateHandle(new Forms.CreateParams {Caption="Pisces tray",Parent=new IntPtr(-3)});
             Preferences settings;
             try{settings=Preferences.Decode(Credentials.Load());}catch{settings=new Preferences();}
-            Register(1,settings.SelectKey);
-            Register(2,settings.SnipKey);
+            bool select=Register(1,settings.SelectKey);
+            bool snip=settings.MergeShortcuts || Register(2,settings.SnipKey);
+            if(!select || !snip)dispatcher.BeginInvoke(new Action(()=>Wake()));
         }
-        void Register(int id,string name)
+        bool Register(int id,string name)
         {
             var key=Shortcut.Parse(name);
-            Native.RegisterHotKey(Handle,id,0x4000u|key.Modifiers,key.VirtualKey);
+            return Native.RegisterHotKey(Handle,id,0x4000u|key.Modifiers,key.VirtualKey);
         }
         void Add(string label,Command command)
         {
@@ -53,6 +55,7 @@ namespace Pisces
             if(window!=null)return window;
             app=new Application();
             window=new LensWindow(icon);
+            window.ShortcutUnavailable=message=>tray.ShowBalloonTip(6000,"Pisces 快捷键",message,Forms.ToolTipIcon.Warning);
             app.MainWindow=window;
             // Transfer the registrations on the UI thread before delivering the original gesture.
             ReleaseHotkeys();
