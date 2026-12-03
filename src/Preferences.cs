@@ -33,12 +33,15 @@ namespace Pisces
         public string SpeechHost { get; set; }
         public string EnglishSpeechVoice {get;set;}
         public WordSpeechMode WordSpeech {get;set;}
+        public GlassMode Glass {get;set;}
+        public bool CompatibleRecording {get;set;}
+        public CaptureMode Capture {get;set;}
         [ScriptIgnore] public ApiProfile Active { get { return Profiles.FirstOrDefault(p=>p.Id==ActiveId); } }
         [ScriptIgnore] public string ActiveRoute { get { var p=Active; return p==null?null:p.Route; } }
         public Preferences()
         {
             Profiles=new List<ApiProfile>();
-            SelectKey="Ctrl+Alt+L"; SnipKey="Ctrl+Alt+S"; ExpandWords=true; ExampleCount=1; ShowTokenUsage=true;
+            SelectKey="Ctrl+Alt+L"; SnipKey="Ctrl+Alt+S"; ExpandWords=true; ExampleCount=1; ShowTokenUsage=false;
             FirstLanguage=TranslationLanguage.DefaultFirst;SecondLanguage=TranslationLanguage.DefaultSecond;
             SpeechHost=BailianSpeech.Beijing;
         }
@@ -101,6 +104,9 @@ namespace Pisces
             if(!Enum.IsDefined(typeof(EmptySelectionAction),EmptySelection))EmptySelection=EmptySelectionAction.OpenMain;
             if(!Enum.IsDefined(typeof(AutoMorphMode),AutoMorph))AutoMorph=AutoMorphMode.Off;
             if(!Enum.IsDefined(typeof(WordSpeechMode),WordSpeech))WordSpeech=WordSpeechMode.FollowReading;
+            if(!Enum.IsDefined(typeof(GlassMode),Glass))Glass=GlassMode.Auto;
+            if(!Enum.IsDefined(typeof(CaptureMode),Capture))Capture=CaptureMode.Auto;
+            if(CompatibleRecording){Capture=CaptureMode.Compatible;CompatibleRecording=false;}
             if(EnglishSpeechVoice!="loongandy_v3")EnglishSpeechVoice=null;
             if(ExampleCount!=2)ExampleCount=1;
             SpeechKey=(SpeechKey ?? "").Trim();

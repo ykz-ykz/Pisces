@@ -30,6 +30,8 @@ namespace Pisces
         readonly RotateTransform practiceRotation=new RotateTransform();
         static readonly TimeSpan MinimumStartupRing=TimeSpan.FromMilliseconds(320);
         bool holdStartupRing;
+        // A download or scoring message temporarily replaces the practice button's name.
+        string practiceNotice;
         TimeSpan? firstStartupRingFrame;
         readonly SolidColorBrush actionInk=LiveInk();
         BubbleGlass actionFinish;
@@ -65,7 +67,12 @@ namespace Pisces
         {
             icon.Stroke=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : actionInk;
             var button=IconButton(icon,name,artwork:artwork);
-            button.ToolTip=null; // Names remain available to assistive technology.
+            // Show the name above the toolbar after a short dwell, away from the bubble's glass.
+            button.ToolTip=name;
+            ToolTipService.SetPlacement(button,PlacementMode.Top);
+            ToolTipService.SetVerticalOffset(button,-4);
+            ToolTipService.SetInitialShowDelay(button,400);
+            ToolTipService.SetShowOnDisabled(button,true);
             button.Width=ActionButtonSize;button.Height=ActionButtonSize;
             button.IsEnabledChanged+=delegate {button.Opacity=button.IsEnabled ? 1 : .36;};
             return button;
@@ -111,7 +118,7 @@ namespace Pisces
                 var pane=new Grid();
                 actionBody=new Grid {Margin=BubbleGlass.FrameMargin,Opacity=0,RenderTransform=actionScale,
                     RenderTransformOrigin=new Point(.5,.5)};
-                actionFinish=new BubbleGlass(transparency,motion);
+                actionFinish=new BubbleGlass(transparency,motion && !GlassQuality.Light);
                 actionBody.Children.Add(actionFinish);actionBody.Children.Add(tools);
                 actionBody.SizeChanged+=delegate {UpdateMenuAnchor(null,EventArgs.Empty);};
                 actionBody.MouseMove+=delegate(object sender,MouseEventArgs e) {
@@ -335,6 +342,7 @@ namespace Pisces
             if(practicePhase==PracticePhase.Recording)name="结束录音并评分";
             if(practicePhase==PracticePhase.Scoring)name="取消评分";
             AutomationProperties.SetName(practiceButton,name);
+            practiceButton.ToolTip=practiceNotice ?? name;
             practiceButton.IsEnabled=practiceText!=null && (practiceJob==null || !practiceJob.IsCancellationRequested);
         }
         void BeginStartupRing()

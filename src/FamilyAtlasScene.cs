@@ -100,6 +100,8 @@ namespace Pisces
         {
             this.source=source;this.ink=ink;this.muted=muted;this.template=template;this.motion=motion;
             TextOptions.SetTextHintingMode(this,TextHintingMode.Animated);
+            // Words here scale and move continuously; pixel-snapped Display layout would shimmer.
+            TextOptions.SetTextFormattingMode(this,TextFormattingMode.Ideal);
             ClipToBounds=true;Background=Brushes.Transparent;wirePen=new Pen(muted,1.05){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
             lines=new WireLayer(this);Children.Add(lines);
             Loaded+=delegate{if(View==null && operation==null)Request(null);};

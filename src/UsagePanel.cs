@@ -19,6 +19,7 @@ namespace Pisces
         DateTime usageHour;
         readonly DispatcherTimer usageClock=new DispatcherTimer {Interval=TimeSpan.FromSeconds(20)};
         readonly DispatcherTimer usageChanges=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(120)};
+        readonly DispatcherTimer usageLoadingDelay=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(150)};
         bool UsageOpen {get{return view!=null && Part<Grid>("UsagePanel").Visibility==Visibility.Visible;}}
         bool UsageDetailsOpen {get{return Part<Grid>("UsageDrilldown").Visibility==Visibility.Visible;}}
 
@@ -44,6 +45,7 @@ namespace Pisces
                 usageKey=period;RefreshUsageHistory();
             };
             usageChanges.Tick+=delegate {usageChanges.Stop();if(UsageOpen)RefreshUsageHistory();};
+            usageLoadingDelay.Tick+=delegate {usageLoadingDelay.Stop();if(UsageOpen)Part<Border>("UsageLoading").Visibility=Visibility.Visible;};
             usageClock.Tick+=delegate {
                 DateTime now=DateTime.Now;
                 if(now.Date!=usageHour.Date || now.Hour!=usageHour.Hour)RefreshUsageHistory();
@@ -74,13 +76,16 @@ namespace Pisces
             int revision=++historyRevision;
             string key=usageKey;
             if(usageData==null || usageData.Key!=key){
-                Part<Border>("UsageLoading").Visibility=Visibility.Visible;
+                // Most periods load within a frame or two. Only cover the old figures when
+                // reading actually takes a while, so a quick switch doesn't flash.
+                usageLoadingDelay.Stop();usageLoadingDelay.Start();
                 Part<TextBlock>("UsageWarning").Visibility=Visibility.Collapsed;
             }
             var now=DateTime.Now;usageHour=now;
             string[] periods=null;
             var data=await Task.Run(()=>UsagePeriod.Read(key,now,out periods));
             if(!UsageOpen || revision!=historyRevision)return;
+            usageLoadingDelay.Stop();
             Part<Border>("UsageLoading").Visibility=Visibility.Collapsed;
             bool animate=usageData==null || usageData.Key!=key;
             usageData=data;
@@ -170,7 +175,7 @@ namespace Pisces
             list.Visibility=details?Visibility.Visible:Visibility.Collapsed;
             Part<Button>("BackFromUsage").Visibility=list.Visibility;
             Part<TextBlock>("UsageTitle").Text=details?"请求明细":"用量记录";
-            if(animate)RevealWorkspace(details?(FrameworkElement)list:overview,details?14:-14,0);
+            if(animate)RevealWorkspace(details?(FrameworkElement)list:overview,details?DepthShift:-DepthShift,0);
         }
         void BackInUsage()
         {
@@ -186,7 +191,8 @@ namespace Pisces
         void CloseUsageHistory()
         {
             if(!UsageOpen)return;
-            historyRevision++;usageClock.Stop();usageChanges.Stop();
+            historyRevision++;usageClock.Stop();usageChanges.Stop();usageLoadingDelay.Stop();
+            Part<Border>("UsageLoading").Visibility=Visibility.Collapsed;
             UsageHistory.Local.Changed-=OnUsageChanged;
             RecentStore.Local.Changed-=OnRecentUsageChanged;
             Part<Grid>("UsagePanel").Visibility=Visibility.Collapsed;

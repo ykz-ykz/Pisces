@@ -232,7 +232,8 @@ namespace Pisces
                     SetPracticePhase(PracticePhase.Scoring);
                     Action<string> status=message=>Dispatcher.BeginInvoke(new Action(delegate {
                         if(practiceJob!=operation || operation.IsCancellationRequested || closing)return;
-                        practiceButton.ToolTip=message;
+                        practiceNotice=message;
+                        if(message!=null)practiceButton.ToolTip=message;
                         if(message!=null && message.StartsWith("首次下载",StringComparison.Ordinal))
                             PracticeStatus("下载中",message);
                         else PracticeStatus("打分中",message);
@@ -244,7 +245,7 @@ namespace Pisces
                 catch(Exception ex){if(!operation.IsCancellationRequested){lastScore=null;RenderPracticeText(null);PracticeStatus("请重试",ex.Message); }}
                 finally
                 {
-                    if(practiceJob==operation){practiceLabel.Opacity=1;practiceButton.ToolTip=null;practiceJob=recording=null;SetPracticePhase(PracticePhase.Idle);}
+                    if(practiceJob==operation){practiceLabel.Opacity=1;practiceNotice=null;practiceJob=recording=null;SetPracticePhase(PracticePhase.Idle);}
                 }
             }
         }

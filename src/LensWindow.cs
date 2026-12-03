@@ -43,12 +43,15 @@ namespace Pisces
         readonly SpeechPlayback speech=new SpeechPlayback();
         Preferences preferences = new Preferences();
         bool capturing, editing, quitting, showSource;
+        int captureStarted;
         FrozenScreen frozenScreen;
         Snip activeSnip;
         bool openAfterCapture, settingsAfterCapture, snipAfterCapture;
-        static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(93, 76, 146));
-        static readonly Brush Tint = new SolidColorBrush(Color.FromRgb(232, 226, 244));
-        static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(102, 101, 121));
+        static readonly Brush Accent=Frozen(Color.FromRgb(93, 76, 146));
+        static readonly Brush Tint=Frozen(Color.FromRgb(232, 226, 244));
+        static readonly Brush Muted=Frozen(Color.FromRgb(102, 101, 121));
+        // Shared brushes never change; frozen ones skip change tracking.
+        static Brush Frozen(Color color){var brush=new SolidColorBrush(color);brush.Freeze();return brush;}
 
         T Part<T>(string name) where T : FrameworkElement { return (T)view.FindName(name); }
         void Click(string name, Action action) { Part<Button>(name).Click += delegate { action(); }; }
@@ -62,6 +65,16 @@ namespace Pisces
             try { preferences = Preferences.Decode(Credentials.Load()); }
             catch { startupNotice="无法读取账户设置，请打开设置重新配置。"; }
             speech.Configure(preferences);
+            GlassQuality.Configure(preferences.Glass,preferences.Capture);
+            // Watch for screen sharing tools: they cannot see windows hidden from duplication.
+            var viewerCheck=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background){Interval=TimeSpan.FromSeconds(4)};
+            viewerCheck.Tick+=delegate {
+                System.Threading.Tasks.Task.Run(delegate {
+                    if(GlassQuality.RefreshViewers())Dispatcher.BeginInvoke(new Action(BackdropSampler.RefreshDuplicationExclusion));
+                });
+            };
+            GlassQuality.RefreshViewers();
+            viewerCheck.Start();
             Icon = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
         }
         internal void TrayCommand(Resident.Command command)
@@ -251,6 +264,15 @@ namespace Pisces
             {
                 handled = true;
                 var name = registered.FirstOrDefault(pair => pair.Value==wParam.ToInt32()).Key;
+                GlassStats.Note("hotkey "+name+" capturing="+capturing+" recorder="+(shortcutCapture!=null));
+                // A capture that waits on nothing visible for this long has lost its
+                // continuation. Release the latch so the shortcut keeps working.
+                if(capturing && activeSnip==null && (frozenScreen==null || frozenScreen.IsDisposed) &&
+                    Environment.TickCount-captureStarted>8000)
+                {
+                    GlassStats.Note("capture latch released after "+(Environment.TickCount-captureStarted)+" ms");
+                    capturing=false;
+                }
                 if (name==null) return IntPtr.Zero;
                 if(shortcutCapture!=null && IsActive)return IntPtr.Zero;
                 var kind=name==preferences.SnipKey ? CaptureKind.Screenshot : CaptureKind.Selection;
@@ -477,6 +499,8 @@ namespace Pisces
                 return;
             }
             capturing=true;
+            captureStarted=Environment.TickCount;
+            GlassStats.Note("capture start "+kind);
             Reading next=null;
             var hiddenForScreenshot=new Tuple<TranslationBubble,System.Drawing.Rectangle>[0];
             TranslationBubble parent=null;
@@ -506,6 +530,7 @@ namespace Pisces
                     else
                     {
                         next=await ReadExternalSelection(foreground,point);
+                        GlassStats.Note("selection "+(next==null ? "none" : next.Selection.Length+" chars")+(foreground!=Native.GetForegroundWindow() ? " (focus moved)" : ""));
                         if(quitting || foreground!=Native.GetForegroundWindow())return;
                     }
                     if(next==null)
@@ -520,8 +545,10 @@ namespace Pisces
                         .Select(b=>Tuple.Create(b,b.ScreenBounds)).ToArray();
                     if(hiddenForScreenshot.Length>0)
                     {
+                        GlassStats.Note("capture hiding "+hiddenForScreenshot.Length);
                         await Task.WhenAll(hiddenForScreenshot.Select(item=>item.Item1.HideForCapture()));
                         await Task.Run(()=>Native.DwmFlush());
+                        GlassStats.Note("capture hidden");
                     }
                     if(quitting)return;
                     using(var picker=new Snip())
@@ -567,6 +594,7 @@ namespace Pisces
                     frozenScreen=null;
                 }
                 capturing=false;
+                GlassStats.Note("capture end");
                 foreach(var item in hiddenForScreenshot)
                     if(!quitting && bubbleOrder.Contains(item.Item1) && !item.Item1.ClosingNow && !item.Item1.IsVisible)item.Item1.Show();
                 if(openAfterCapture)
@@ -668,6 +696,9 @@ namespace Pisces
                 if (screenshot != null && result.blocks.All(b => b.Positioned))
                     paper.Children.Add(new BlockPanel(result.blocks, (double)screenshot.PixelHeight / screenshot.PixelWidth));
                 else TableLayout.Populate(paper, result.Plain, text => Selectable(text, 18));
+                if (!String.IsNullOrWhiteSpace(result.expansion))
+                    paper.Children.Add(new TextBlock { Text = result.expansion, Foreground = Muted, FontSize = 14,
+                        TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,3,0,0) });
                 if (!String.IsNullOrWhiteSpace(result.ipa))
                     paper.Children.Add(new TextBlock { Text = reading.SecondLanguage=="en" ? Pronunciation.EnglishDisplay(result.ipa) : result.ipa,
                         Foreground = Muted, Margin = new Thickness(0,3,0,4) });
@@ -676,11 +707,22 @@ namespace Pisces
             }
             UpdateControls();
         }
-        void AppendTurn(KeyValuePair<string,string> turn)
+        void AppendTurn(KeyValuePair<string,string> turn,bool reveal=false)
         {
-            paper.Children.Add(new Border { BorderThickness = new Thickness(0,1,0,0), BorderBrush = Tint, Margin = new Thickness(0,16,0,10) });
-            paper.Children.Add(new TextBlock { Text = turn.Key, Foreground = Accent, FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            paper.Children.Add(Selectable(turn.Value, 15));
+            var parts=new FrameworkElement[] {
+                new Border { BorderThickness = new Thickness(0,1,0,0), BorderBrush = Tint, Margin = new Thickness(0,16,0,10) },
+                new TextBlock { Text = turn.Key, Foreground = Accent, FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap },
+                Selectable(turn.Value, 15) };
+            foreach(var part in parts)
+            {
+                paper.Children.Add(part);
+                // A fresh answer rises into place instead of appearing all at once.
+                if(!reveal || !WorkspaceMotion)continue;
+                var rise=new TranslateTransform();
+                part.RenderTransform=rise;
+                rise.BeginAnimation(TranslateTransform.YProperty,Transition(PeerShift,0,280));
+                part.BeginAnimation(OpacityProperty,Transition(0,1,220));
+            }
         }
         void UpdateControls()
         {
@@ -793,8 +835,12 @@ namespace Pisces
                         {
                             question.Clear();
                             if (showSource) SetTab(false);
-                            else if(Content!=null)AppendTurn(turn);
-                            Part<ScrollViewer>("Scroll").ScrollToEnd();
+                            else if(Content!=null)AppendTurn(turn,true);
+                            // Wait for the new answer's layout, then glide down to it.
+                            var glide=Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(delegate {
+                                if(readerScroll!=null)readerScroll.ToEnd();
+                                else Part<ScrollViewer>("Scroll").ScrollToEnd();
+                            }));
                         }
                     }
                     Report(current,"");
@@ -867,6 +913,8 @@ namespace Pisces
             Part<ComboBox>("AutoMorphPicker").SelectedIndex=(int)preferences.AutoMorph;
             Part<ComboBox>("ExampleCountPicker").SelectedIndex=preferences.ExampleCount==2 ? 1 : 0;
             Part<CheckBox>("ShowTokenUsage").IsChecked = preferences.ShowTokenUsage;
+            Part<ComboBox>("GlassPicker").SelectedIndex=(int)preferences.Glass;
+            Part<ComboBox>("CapturePicker").SelectedIndex=(int)preferences.Capture;
             Part<TextBlock>("SettingsError").Text = "";
             var autoStart=Part<CheckBox>("AutoStart");
             try {autoStart.IsChecked=StartupRegistration.Enabled;autoStart.IsEnabled=true;}
@@ -887,6 +935,8 @@ namespace Pisces
                 next.AutoMorph=(AutoMorphMode)Part<ComboBox>("AutoMorphPicker").SelectedIndex;
                 next.ExampleCount=Part<ComboBox>("ExampleCountPicker").SelectedIndex==1 ? 2 : 1;
                 next.ShowTokenUsage=Part<CheckBox>("ShowTokenUsage").IsChecked==true;
+                next.Glass=(GlassMode)Math.Max(0,Part<ComboBox>("GlassPicker").SelectedIndex);
+                next.Capture=(CaptureMode)Math.Max(0,Part<ComboBox>("CapturePicker").SelectedIndex);
                 next.UseBailianSpeech=Part<ComboBox>("SpeechSource").SelectedIndex==1;
                 next.SpeechKey=Part<PasswordBox>("SpeechSecret").Password;
                 next.SpeechHost=Part<ComboBox>("SpeechRegion").SelectedValue as string;
@@ -904,6 +954,7 @@ namespace Pisces
                     StartupRegistration.Save(autoStart.IsChecked==true,delegate{Credentials.Save(next.Encode());});
                 else Credentials.Save(next.Encode());
                 preferences = next;
+                GlassQuality.Configure(preferences.Glass,preferences.Capture);
                 speech.Configure(preferences);
                 foreach(var popup in bubbles.Keys){popup.AutoMorph=preferences.AutoMorph;popup.ExampleCount=preferences.ExampleCount;popup.SetShowTokenUsage(preferences.ShowTokenUsage);}
                 UpdateControls();

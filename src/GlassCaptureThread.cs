@@ -70,8 +70,30 @@ namespace Pisces
                 foreach(var member in group)member.Complete(area,captured ? batchPixels : null);
             }
         }
+        DesktopDuplication duplication;
+        bool duplicationBroken;
+        // True while reads come from Desktop Duplication. A read then costs a few
+        // milliseconds instead of a Magnification round trip, so callers may sample often.
+        internal static volatile bool Fast;
         internal bool Read(System.Drawing.Rectangle bounds,int[] target,bool keepWarm=false)
         {
+            if(GlassQuality.Duplication && !duplicationBroken)
+            {
+                if(duplication==null)duplication=new DesktopDuplication();
+                if(duplication.TryRead(bounds,target))
+                {
+                    firstMiss=0;Fast=true;
+                    if(sampler!=null){sampler.Dispose();sampler=null;}
+                    return true;
+                }
+                if(duplication.Broken)
+                {
+                    GlassStats.Note("capture: duplication unavailable, using magnifier ("+duplication.Problem+")");
+                    duplication.Dispose();duplication=null;duplicationBroken=true;
+                }
+            }
+            else if(duplication!=null){duplication.Dispose();duplication=null;}
+            Fast=false;GlassQuality.Capture="magnifier";
             if(sampler==null)sampler=new BackdropSampler();
             if(sampler.TryReadExact(bounds,target,keepWarm)){firstMiss=0;return true;}
             long now=Stopwatch.GetTimestamp();
@@ -113,6 +135,7 @@ namespace Pisces
                     if(--users==0)
                     {
                         if(sampler!=null)sampler.Dispose();
+                        if(duplication!=null){duplication.Dispose();duplication=null;}
                         current=null;
                         Worker.BeginInvokeShutdown(DispatcherPriority.Background);
                     }

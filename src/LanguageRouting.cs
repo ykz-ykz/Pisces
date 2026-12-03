@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Windows.Data.Text;
@@ -71,6 +72,17 @@ namespace Pisces
             if(letters==Script.None)return null;
             bool a=(letters & ~Scripts(first))==0,b=(letters & ~Scripts(second))==0;
             return a==b ? null : a ? first : second;
+        }
+        internal static bool LooksLikeAbbreviation(string text)
+        {
+            if(String.IsNullOrWhiteSpace(text))return false;
+            string t=text.Trim().TrimEnd('.',',',';',':','!','?','。','，');
+            if(t.Length<2 || t.Length>12)return false;
+            if(Regex.IsMatch(t,@"^(?:[A-Za-z]\.){2,5}[A-Za-z]?$"))return true;
+            if(!Regex.IsMatch(t,@"^[A-Za-z0-9&/\-]+$") || Regex.IsMatch(t,@"^[0-9&/\-]+$"))return false;
+            string core=t.EndsWith("s") && t.Length>2 ? t.Substring(0,t.Length-1) : t;
+            int upper=core.Count(Char.IsUpper),letters=core.Count(Char.IsLetter);
+            return upper>=2 && upper*3>=letters*2;
         }
         internal static bool ShortTerm(string text,string code)
         {

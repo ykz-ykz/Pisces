@@ -56,16 +56,21 @@ namespace Pisces
                 };
             }
             SizeChanged+=delegate {FitWorkspace(ActualWidth);};
+            Part<Grid>("NavHost").SizeChanged+=delegate {PlaceNavMark(false);};
             FitWorkspace(Width);UpdateWorkspace();
             foreach(var name in new[]{"HomeScroll","Scroll","UsageOverview"})
-                new ReaderScroll(Part<ScrollViewer>(name));
+            {
+                var scroll=new ReaderScroll(Part<ScrollViewer>(name));
+                if(name=="Scroll")readerScroll=scroll;
+            }
             foreach(var name in new[]{"UsageRows","RecentRecords","ModelChoices"})
                 WireListScroll(Part<ListBox>(name));
             foreach(var name in new[]{"EmptySelectionPicker","AutoMorphPicker","ProfilePicker","ThinkingPicker","FirstLanguagePicker","SecondLanguagePicker",
-                "SpeechSource","SpeechRegion","EnglishSpeechVoice","WordSpeechPicker","SpeechKeyProfiles","UsageMonth"})
+                "SpeechSource","SpeechRegion","EnglishSpeechVoice","WordSpeechPicker","SpeechKeyProfiles","UsageMonth","GlassPicker","CapturePicker"})
                 WirePicker(Part<ComboBox>(name));
             foreach(var name in new[]{"MergeShortcuts","ExpandWords","ShowTokenUsage","AutoStart"})
                 WireSwitch(Part<CheckBox>(name));
+            WireDisclosures();
         }
 
         static void RevealWorkspace(FrameworkElement page,double x,double y)
@@ -81,17 +86,88 @@ namespace Pisces
         static void WireSwitch(CheckBox toggle)
         {
             Action<bool> position=animate=>{
-                var knob=toggle.Template==null?null:toggle.Template.FindName("Knob",toggle) as FrameworkElement;
+                // Switches in a collapsed settings section have no template parts until
+                // they are first measured. Build them now so the state is never skipped.
+                toggle.ApplyTemplate();
+                var knob=toggle.Template==null?null:toggle.Template.FindName("Knob",toggle) as System.Windows.Shapes.Shape;
                 if(knob==null)return;
+                bool on=toggle.IsChecked==true;
+                animate=animate && toggle.IsVisible && WorkspaceMotion;
                 var move=(TranslateTransform)knob.RenderTransform;
                 if(move.IsFrozen){move=move.Clone();knob.RenderTransform=move;}
-                double start=move.X, end=toggle.IsChecked==true?16:0;
+                double start=move.X, end=on?16:0;
                 move.X=end;
-                move.BeginAnimation(TranslateTransform.XProperty,animate && toggle.IsVisible && WorkspaceMotion?Transition(start,end):null);
+                move.BeginAnimation(TranslateTransform.XProperty,animate?Transition(start,end):null);
+                // The track fills and the knob whitens over the same 170 ms as the slide,
+                // instead of switching colour before the knob has moved.
+                var fill=toggle.Template.FindName("Fill",toggle) as UIElement;
+                if(fill!=null)Fade(fill,on?1:0,animate);
+                var ink=knob.Fill as SolidColorBrush;
+                if(ink==null || ink.IsFrozen){ink=new SolidColorBrush(ink==null?SwitchKnobOff:ink.Color);knob.Fill=ink;}
+                var color=on?Colors.White:SwitchKnobOff;
+                Color from=ink.Color;
+                ink.Color=color;
+                ink.BeginAnimation(SolidColorBrush.ColorProperty,animate && from!=color?new ColorAnimation(from,color,TimeSpan.FromMilliseconds(170)) {
+                    EasingFunction=new CubicEase {EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop}:null);
             };
             toggle.Loaded+=delegate {position(false);};
+            toggle.IsVisibleChanged+=delegate {if(toggle.IsVisible)position(false);};
             toggle.Checked+=delegate {position(true);};
             toggle.Unchecked+=delegate {position(true);};
+        }
+
+        static readonly Color SwitchKnobOff=Color.FromRgb(0x82,0x7B,0x93);
+        static void Fade(UIElement element,double to,bool animate)
+        {
+            double from=element.Opacity;
+            element.Opacity=to;
+            element.BeginAnimation(OpacityProperty,animate && from!=to?Transition(from,to):null);
+        }
+
+        // A disclosure arrow turns over with the same timing as the picker chevrons, and the
+        // content it reveals slides down a few pixels while fading in.
+        static void Disclose(FrameworkElement arrow,FrameworkElement content,bool open,bool animate)
+        {
+            animate=animate && WorkspaceMotion;
+            if(arrow!=null)
+            {
+                var turn=arrow.RenderTransform as RotateTransform;
+                if(turn==null || turn.IsFrozen){turn=turn==null?new RotateTransform():turn.Clone();arrow.RenderTransform=turn;}
+                double start=turn.Angle,end=open?180:0;
+                turn.Angle=end;
+                turn.BeginAnimation(RotateTransform.AngleProperty,animate && start!=end?Transition(start,end):null);
+            }
+            if(content==null || !open || !animate)return;
+            var slide=new TranslateTransform();
+            content.RenderTransform=slide;
+            slide.BeginAnimation(TranslateTransform.YProperty,Transition(-4,0));
+            content.BeginAnimation(OpacityProperty,Transition(0,1));
+        }
+
+        void WireDisclosures()
+        {
+            var details=Part<CheckBox>("ConnectionDetails");
+            var fields=Part<StackPanel>("ConnectionFields");
+            Action<bool> connection=animate=>{
+                details.ApplyTemplate();
+                Disclose(details.Template.FindName("Arrow",details) as FrameworkElement,fields,details.IsChecked==true,animate && details.IsVisible);
+            };
+            details.Loaded+=delegate {connection(false);};
+            details.Checked+=delegate {connection(true);};
+            details.Unchecked+=delegate {connection(true);};
+
+            var locations=Part<Expander>("RecentLocations");
+            Action<bool> expander=animate=>{
+                locations.ApplyTemplate();
+                var header=locations.Template.FindName("HeaderToggle",locations) as ToggleButton;
+                if(header==null)return;
+                header.ApplyTemplate();
+                Disclose(header.Template.FindName("Arrow",header) as FrameworkElement,
+                    locations.Template.FindName("ExpandSite",locations) as FrameworkElement,locations.IsExpanded,animate && locations.IsVisible);
+            };
+            locations.Loaded+=delegate {expander(false);};
+            locations.Expanded+=delegate {expander(true);};
+            locations.Collapsed+=delegate {expander(true);};
         }
 
         static void WirePicker(ComboBox picker)
@@ -138,7 +214,33 @@ namespace Pisces
             string active=editing ? "Config" : UsageOpen ? "OpenUsage" :
                 RecentOpen || Part<Grid>("Reader").Visibility==Visibility.Visible ? "OpenRecent" : "NavHome";
             foreach(var name in new[]{"NavHome","OpenRecent","OpenUsage","Config"})
-                Part<Button>(name).Tag=name==active?"active":null;
+                Part<Button>(name).Tag=name==active?"current":null;
+            bool moved=navCurrent!=null && navCurrent!=active;
+            navCurrent=active;
+            // Let the sidebar finish layout before measuring where the highlight belongs.
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>PlaceNavMark(moved)));
+        }
+
+        string navCurrent;
+        ReaderScroll readerScroll;
+        // One highlight slides between sidebar entries, like the settings tab underline,
+        // instead of each button switching its own background.
+        void PlaceNavMark(bool animate)
+        {
+            if(view==null || navCurrent==null)return;
+            var host=Part<Grid>("NavHost");
+            var mark=Part<Border>("NavMark");
+            var button=Part<Button>(navCurrent);
+            if(!button.IsVisible || button.ActualHeight<=0)return;
+            var at=button.TranslatePoint(new Point(),host);
+            mark.Width=button.ActualWidth;mark.Height=button.ActualHeight;
+            var move=mark.RenderTransform as TranslateTransform;
+            if(move==null || move.IsFrozen){move=new TranslateTransform();mark.RenderTransform=move;}
+            double from=move.Y;
+            bool slide=animate && mark.Opacity>0 && IsVisible && WorkspaceMotion && Math.Abs(from-at.Y)>.5;
+            move.X=at.X;move.Y=at.Y;
+            move.BeginAnimation(TranslateTransform.YProperty,slide?Transition(from,at.Y,200):null);
+            mark.Opacity=1;
         }
 
         void ShowSection(string section)
@@ -157,10 +259,13 @@ namespace Pisces
             var panel=Part<StackPanel>("Section"+section);
             var offset=new TranslateTransform();
             panel.RenderTransform=offset;
-            offset.BeginAnimation(TranslateTransform.XProperty,Transition(Math.Sign(direction)*5,0));
+            offset.BeginAnimation(TranslateTransform.XProperty,Transition(Math.Sign(direction)*PeerShift,0));
             panel.BeginAnimation(OpacityProperty,Transition(.87,1));
         }
 
+        // Horizontal travel: switching between siblings moves a little, going a level deeper
+        // (or coming back) moves further. Top-level pages rise vertically instead.
+        const double PeerShift=6,DepthShift=12;
         static bool WorkspaceMotion {get {return SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;}}
 
         static DoubleAnimation Transition(double start,double end,int duration=170)

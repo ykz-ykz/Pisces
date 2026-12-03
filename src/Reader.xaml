@@ -15,13 +15,21 @@
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
         <Grid><Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
             BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7"/>
-          <Border x:Name="Wash" Background="Transparent" CornerRadius="7" IsHitTestVisible="False"/>
+          <Border x:Name="Wash" Background="#10564298" Opacity="0" CornerRadius="7" IsHitTestVisible="False"/>
           <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                             HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" RecognizesAccessKey="True"/>
         </Grid>
         <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Wash" Property="Background" Value="#10564298"/></Trigger>
-          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Wash" Property="Background" Value="#22564298"/></Trigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Wash" Property="Opacity" Value="1"/></Trigger>
+          <MultiDataTrigger>
+            <MultiDataTrigger.Conditions>
+              <Condition Binding="{Binding IsMouseOver,RelativeSource={RelativeSource Self}}" Value="True"/>
+              <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True"/>
+            </MultiDataTrigger.Conditions>
+            <MultiDataTrigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Wash" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.08"/></Storyboard></BeginStoryboard></MultiDataTrigger.EnterActions>
+            <MultiDataTrigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Wash" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/></Storyboard></BeginStoryboard></MultiDataTrigger.ExitActions>
+          </MultiDataTrigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Wash" Property="Background" Value="#22564298"/><Setter TargetName="Wash" Property="Opacity" Value="1"/></Trigger>
           <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="#8F7BC0"/><Setter TargetName="Face" Property="BorderThickness" Value="2"/></Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".47"/></Trigger>
         </ControlTemplate.Triggers>
@@ -35,7 +43,7 @@
     <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
       <Setter Property="Foreground" Value="#55536B"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/>
       <Setter Property="Height" Value="42"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Padding" Value="12,0"/><Setter Property="Margin" Value="0,2"/>
-      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#E7E3F1"/></Trigger>
+      <Style.Triggers><Trigger Property="Tag" Value="current"><Setter Property="Foreground" Value="#483771"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
         <Trigger Property="Tag" Value="active"><Setter Property="Background" Value="#DFD9EF"/><Setter Property="Foreground" Value="#483771"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger></Style.Triggers>
     </Style>
     <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="{StaticResource Line}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="12"/><Setter Property="Padding" Value="19,16"/><Setter Property="Margin" Value="0,0,0,12"/></Style>
@@ -104,9 +112,10 @@
     </Style>
     <Style TargetType="CheckBox"><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,6"/><Setter Property="Foreground" Value="{StaticResource Ink}"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox"><Grid Background="Transparent" MinHeight="30"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <ContentPresenter VerticalAlignment="Center" Margin="0,0,12,0"/><Border Grid.Column="1" Name="Track" Width="36" Height="20" Background="#E7E5ED" BorderBrush="#BCB8C9" BorderThickness="1" CornerRadius="10">
-          <Ellipse Name="Knob" Width="12" Height="12" HorizontalAlignment="Left" Margin="3,0" Fill="#827B93"><Ellipse.RenderTransform><TranslateTransform/></Ellipse.RenderTransform></Ellipse></Border></Grid>
-        <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Track" Property="Background" Value="#6C569C"/><Setter TargetName="Track" Property="BorderBrush" Value="#6C569C"/><Setter TargetName="Knob" Property="Fill" Value="White"/></Trigger>
+        <ContentPresenter VerticalAlignment="Center" Margin="0,0,12,0"/><Border Grid.Column="1" Name="Track" Width="36" Height="20" Background="#E7E5ED" BorderBrush="#BCB8C9" BorderThickness="1" CornerRadius="10"><Grid>
+          <Border Name="Fill" Background="#6C569C" CornerRadius="9" Opacity="0"/>
+          <Ellipse Name="Knob" Width="12" Height="12" HorizontalAlignment="Left" Margin="3,0" Fill="#827B93"><Ellipse.RenderTransform><TranslateTransform/></Ellipse.RenderTransform></Ellipse></Grid></Border></Grid>
+        <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="#6C569C"/></Trigger>
           <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="#413752"/><Setter TargetName="Track" Property="BorderThickness" Value="2"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
@@ -131,6 +140,8 @@
   </Grid.Resources>
   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
   <Border Name="Sidebar" Width="164" BorderBrush="#E0DDE9" BorderThickness="0,0,1,0" Background="#F0EEF6" Padding="10,22,10,14">
+    <Grid Name="NavHost">
+    <Canvas IsHitTestVisible="False"><Border Name="NavMark" Background="#DFD9EF" CornerRadius="7" Opacity="0"/></Canvas>
     <DockPanel>
       <StackPanel Name="Brand" DockPanel.Dock="Top" Orientation="Horizontal" Margin="7,0,0,28" Background="Transparent" ToolTip="右键查看关于与致谢">
         <Border Width="32" Height="32" Background="#594983" CornerRadius="9">
@@ -146,6 +157,7 @@
         <Button Name="OpenUsage" Style="{StaticResource Nav}" ToolTip="用量记录" AutomationProperties.Name="用量记录"><StackPanel Orientation="Horizontal"><Viewbox Width="18" Height="18" VerticalAlignment="Center"><Canvas Width="16" Height="16"><Path Data="M2,2 V14 H15 M5,11 V8 M9,11 V5 M13,11 V3" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox><TextBlock Text="用量记录" VerticalAlignment="Center" Margin="12,0,0,0" Visibility="{Binding Visibility,ElementName=BrandText}"/></StackPanel></Button>
       </StackPanel>
     </DockPanel>
+    </Grid>
   </Border>
   <Grid Name="Workspace" Grid.Column="1" Margin="28,20,26,14">
     <Grid Name="ReadingArea"><Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -244,8 +256,7 @@
               <Border Name="ConnectionCard" Grid.Row="1" Style="{StaticResource Card}"><StackPanel>
                 <CheckBox Name="ConnectionDetails" Content="连接信息" FontWeight="SemiBold" AutomationProperties.Name="展开连接信息"
                    ToolTip="查看或编辑配置名称、基础地址和 API Key">
-                  <CheckBox.Template><ControlTemplate TargetType="CheckBox"><DockPanel Background="Transparent" MinHeight="28"><Path x:Name="Arrow" DockPanel.Dock="Right" VerticalAlignment="Center" Data="M0,0 L4,4 8,0" Stroke="#746584" StrokeThickness="1.5" RenderTransformOrigin=".5,.5"/><ContentPresenter VerticalAlignment="Center"/></DockPanel>
-                    <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="RenderTransform"><Setter.Value><RotateTransform Angle="180"/></Setter.Value></Setter></Trigger></ControlTemplate.Triggers>
+                  <CheckBox.Template><ControlTemplate TargetType="CheckBox"><DockPanel Background="Transparent" MinHeight="28"><Path x:Name="Arrow" DockPanel.Dock="Right" VerticalAlignment="Center" Data="M0,0 L4,4 8,0" Stroke="#746584" StrokeThickness="1.5" RenderTransformOrigin=".5,.5"><Path.RenderTransform><RotateTransform/></Path.RenderTransform></Path><ContentPresenter VerticalAlignment="Center"/></DockPanel>
                   </ControlTemplate></CheckBox.Template></CheckBox>
                 <StackPanel Name="ConnectionFields" Margin="0,10,0,0"><StackPanel.Style><Style TargetType="StackPanel">
                   <Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding IsChecked,ElementName=ConnectionDetails}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
@@ -272,6 +283,12 @@
               <Label Content="词典例句数量" Target="{Binding ElementName=ExampleCountPicker}"/>
               <ComboBox Name="ExampleCountPicker" AutomationProperties.Name="词典例句数量"><ComboBoxItem Content="1 句"/><ComboBoxItem Content="2 句"/></ComboBox>
               <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,12" Text="点击词典中的具体释义，在下方生成对应语境例句。"/>
+              <Label Content="玻璃效果" Target="{Binding ElementName=GlassPicker}"/>
+              <ComboBox Name="GlassPicker" AutomationProperties.Name="玻璃效果"><ComboBoxItem Content="自动"/><ComboBoxItem Content="高质量"/><ComboBoxItem Content="省电"/><ComboBoxItem Content="关闭"/></ComboBox>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,12" Text="自动会按显卡和拖动流畅度选择；省电降低拖动刷新率并关闭高光动画；关闭使用不透明底色。新弹出的浮框生效。"/>
+              <Label Content="远程桌面与录屏" Target="{Binding ElementName=CapturePicker}"/>
+              <ComboBox Name="CapturePicker" AutomationProperties.Name="远程桌面与录屏"><ComboBoxItem Content="自动"/><ComboBoxItem Content="始终兼容"/><ComboBoxItem Content="始终高速"/></ComboBox>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,12" Text="RustDesk、ToDesk、向日葵、OBS 等远程和录屏软件看不到高速取景下的浮框。自动会在它们运行时改用兼容取景；会议共享屏幕时若看不到浮框，请选始终兼容。"/>
               <CheckBox Name="ExpandWords" Content="自动补全选中的单词"/><CheckBox Name="ShowTokenUsage" Content="显示 token 用量" ToolTip="显示输入、含思考的输出总数、缓存命中数和模型 ID"/>
             </StackPanel></Border>
             <Border Style="{StaticResource Card}"><CheckBox Name="AutoStart" Content="登录 Windows 后在后台启动"/></Border>
@@ -468,6 +485,15 @@
       <StackPanel Grid.Row="3" Margin="1,6,0,0">
         <TextBlock Name="RecentInfo" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
         <Expander Name="RecentLocations" Header="文本块位置" Visibility="Collapsed" Margin="0,3,0,0">
+          <Expander.Template><ControlTemplate TargetType="Expander"><StackPanel>
+            <ToggleButton x:Name="HeaderToggle" HorizontalAlignment="Left" Cursor="Hand" FontSize="12" Foreground="{StaticResource Muted}" Content="{TemplateBinding Header}"
+                          IsChecked="{Binding IsExpanded,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}">
+              <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><DockPanel Background="Transparent" MinHeight="24">
+                <Path x:Name="Arrow" DockPanel.Dock="Right" Margin="7,1,0,0" VerticalAlignment="Center" Data="M0,0 L4,4 8,0" Stroke="#746584" StrokeThickness="1.5" RenderTransformOrigin=".5,.5"><Path.RenderTransform><RotateTransform/></Path.RenderTransform></Path>
+                <ContentPresenter VerticalAlignment="Center"/></DockPanel></ControlTemplate></ToggleButton.Template>
+            </ToggleButton>
+            <ContentPresenter x:Name="ExpandSite" Visibility="Collapsed" Margin="0,2,0,0"/>
+          </StackPanel><ControlTemplate.Triggers><Trigger Property="IsExpanded" Value="True"><Setter TargetName="ExpandSite" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Expander.Template>
           <ListBox Name="RecentPositions" MaxHeight="100" DisplayMemberPath="LocationLabel" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
         </Expander>
       </StackPanel>

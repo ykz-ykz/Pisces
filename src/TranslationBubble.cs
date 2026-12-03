@@ -63,7 +63,8 @@ namespace Pisces
         Reading reading;
         string compactUsage;
         bool expanded,singleWordTitle;
-        readonly TextBlock line, phonetic, meter;
+        readonly TextBlock line, phonetic, meter, expansionLine;
+        readonly WordSurface expansionWords;
         readonly BodyWidthRow meterRow;
         readonly Run translationRun=new Run(), phoneticRun=new Run();
         readonly InlineActions lineActions=new InlineActions(),phoneticActions=new InlineActions();
@@ -122,21 +123,31 @@ namespace Pisces
             WindowStyle=WindowStyle.None;
             ResizeMode=ResizeMode.NoResize;
             ShowInTaskbar=ShowActivated=false;
-            Topmost=AllowsTransparency=true;
+            // A composed input window avoids the per-frame bitmap readback of a layered
+            // window. Older systems and software rendering keep per-pixel transparency.
+            Topmost=true;
+            AllowsTransparency=!BubbleInputHost.CanCompose;
             Background=Brushes.Transparent;
             SizeToContent=SizeToContent.WidthAndHeight;
             MaxWidth=470;
             motion=SystemParameters.ClientAreaAnimation;
-            transparency=!SystemParameters.HighContrast && Convert.ToString(Microsoft.Win32.Registry.GetValue(
+            transparency=GlassQuality.Transparent && !SystemParameters.HighContrast && Convert.ToString(Microsoft.Win32.Registry.GetValue(
                 @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","EnableTransparency",1))!="0";
+            // The glass window only allows grayscale antialiasing. At 16px and below, Ideal
+            // layout places each glyph at its own fractional pixel offset, so repeated CJK
+            // characters render with different stroke weights. Display layout snaps every
+            // glyph to the pixel grid and uses the font's hinting. Large headings and the
+            // scaled atlas opt back into Ideal layout.
+            TextOptions.SetTextFormattingMode(this,TextFormattingMode.Display);
 
-            layout=new ReflowGrid(this,1) { Background=Brushes.Transparent };
+            // Keep text origins on whole device pixels so snapped glyphs stay sharp.
+            layout=new ReflowGrid(this,1) { Background=Brushes.Transparent, UseLayoutRounding=true };
             var text=new StackPanel { VerticalAlignment=VerticalAlignment.Center };
             var actions=new StackPanel { Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Top,
                 Margin=new Thickness(6,0,0,0) };
             body=new BubblePanel(layout,text,actions,ViewportOrigin) { Margin=BubbleGlass.FrameMargin, MinWidth=144, MaxWidth=MaxWidth-26, Background=Brushes.Transparent,
                 Opacity=0,RenderTransform=appearanceScale };
-            finish=new BubbleGlass(transparency,motion);
+            finish=new BubbleGlass(transparency,motion && !GlassQuality.Light);
             body.Children.Add(finish);
             finish.SizeChanged+=delegate { RefreshGlass(); };
             layout.ColumnDefinitions.Add(new ColumnDefinition());
@@ -152,7 +163,8 @@ namespace Pisces
                     Fill=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : secondaryInk });
             loadingDots.IsVisibleChanged+=delegate { AnimateLoadingDots(); };
             text.Children.Add(loadingDots);
-            line=Label(21);line.FontWeight=FontWeights.SemiBold;
+            line=Label(HeadlineSize);line.FontWeight=FontWeights.SemiBold;
+            TextOptions.SetTextFormattingMode(line,TextFormattingMode.Ideal);
             line.Inlines.Add(translationRun);
             translationWords=new WordSurface(line,()=>!closing && WordRequested!=null && translationToCopy!=null && !singleWordTitle,QueueWordClick);
             translationWords.SelectableText=translationRun;
@@ -161,6 +173,12 @@ namespace Pisces
                 VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled };
             translationText.ScrollChanged+=ClipScrollOverflow;
             text.Children.Add(translationText);
+            // The full form of an abbreviation sits on its own line, flush with the IPA.
+            // Its words open the same hover-and-click lookup as the translation.
+            expansionLine=Label(14);expansionLine.Margin=new Thickness(1,2,0,0);
+            expansionWords=WrapWords(expansionLine);
+            expansionWords.Visibility=Visibility.Collapsed;
+            text.Children.Add(expansionWords);
             phonetic=Label(14);phonetic.FontFamily=new FontFamily("Segoe UI, Lucida Sans Unicode");
             phonetic.Inlines.Add(phoneticRun);
             phonetic.Margin=new Thickness(1,1,0,0);
@@ -295,6 +313,7 @@ namespace Pisces
             Content=inputHost;
             line.Foreground=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : primaryInk;
             phonetic.Foreground=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : secondaryInk;
+            expansionLine.Foreground=phonetic.Foreground;
             meter.Foreground=cross.Stroke=chevron.Stroke=dots.Stroke=speaker.Stroke=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : mutedInk;
             Resources["PiscesScrollInk"]=line.Foreground;
             TextElement.SetForeground(definitions,line.Foreground);
@@ -506,11 +525,14 @@ namespace Pisces
             {
                 dragFrames=true;
                 nextDragPaint=0;
+                GlassStats.Begin();
                 CompositionTarget.Rendering+=OnDragFrame;
             }
             manualOrigin=placed;
             var outer=PositionFor(new Size(ActualWidth,ActualHeight),dragArea,scale);
+            long moveStart=GlassStats.Now;
             inputHost.MoveTo(outer);
+            GlassStats.Move(moveStart);
             // Crossing a clamped work-area edge changes the inset inside the backing
             // window. An ordinary position-only move needs no WPF layout pass.
             var local=body.VisibleBounds;
@@ -530,10 +552,13 @@ namespace Pisces
                 MoveWithCursor(point);
             }
             long stamp=((RenderingEventArgs)e).RenderingTime.Ticks;
+            GlassStats.Render(stamp);
             if(stamp<nextDragPaint)return;
-            const long period=TimeSpan.TicksPerSecond/90;
+            long period=TimeSpan.TicksPerSecond/(GlassQuality.Light ? 30 : 90);
             nextDragPaint=stamp+period-(nextDragPaint==0 ? 0 : (stamp-nextDragPaint)%period);
+            long paintStart=GlassStats.Now;
             RefreshGlass();
+            GlassStats.Paint(paintStart,(int)Math.Round(body.VisibleBounds.Width),(int)Math.Round(body.VisibleBounds.Height));
             if(Stopwatch.GetTimestamp()-lastDragMove>Stopwatch.Frequency/12)StopDragFrames();
         }
         void StopDragFrames()
@@ -541,6 +566,7 @@ namespace Pisces
             if(!dragFrames)return;
             CompositionTarget.Rendering-=OnDragFrame;
             dragFrames=false;
+            GlassStats.End();
         }
         void EndPointer()
         {
@@ -820,7 +846,9 @@ namespace Pisces
             int dx=previous.IsEmpty ? 0 : face.X-previous.X,dy=previous.IsEmpty ? 0 : face.Y-previous.Y;
             // Keep the filtered native surface the same size across turns. A
             // direction change moves this margin instead of reallocating it.
-            int padX=Math.Max(272,Math.Min(352,face.Width/2)),padY=Math.Max(144,Math.Min(208,face.Height/2));
+            // A wider tile lets a whole gesture run on one capture. Retargeting costs a
+            // full desktop read, while copying a larger tile is comparatively cheap.
+            int padX=Math.Max(360,Math.Min(480,face.Width)),padY=Math.Max(208,Math.Min(280,face.Height));
             var tile=face;
             tile.Inflate(padX,padY);
             int leadX=padX-guardX-16,leadY=padY-guardY-16;
@@ -874,11 +902,14 @@ namespace Pisces
                 if(tryUpload && !glassImage.TryLock(new Duration(TimeSpan.Zero)))
                 {
                     needsUpload=true;
+                    GlassStats.LockMiss();
                     if(!dragFrames)SetFrameClock(frames);
                     return;
                 }
+                long uploadStart=GlassStats.Now;
                 try { glassImage.WritePixels(new Int32Rect(0,0,w,h),lens.Pixels,w*4,0); }
                 finally { if(tryUpload)glassImage.Unlock(); }
+                GlassStats.Upload(uploadStart);
             }
             needsUpload=false;
             if (!dragFrames)
@@ -1064,6 +1095,9 @@ namespace Pisces
                         flow.Part.Measure(new Size(Double.PositiveInfinity,Double.PositiveInfinity));
                         partWidth=Math.Max(partWidth,flow.Part.DesiredSize.Width);
                     }
+                    // Pixel-snapped text and layout rounding can need a fraction more than the
+                    // unconstrained measurement; round up so the column never forces a wrap.
+                    partWidth=Math.Ceiling(partWidth)+1;
                     foreach(var flow in flows)flow.PartWidth=partWidth;
                     OfferMorphology(source,word,manualOpen);
                     if(local)OfferFullDefinition();
@@ -1151,6 +1185,9 @@ namespace Pisces
             {
                 part.FontStyle=FontStyles.Italic;
                 part.Text=group.Key;
+                // A plain part of speech ("n.", "conj.") is one token: never let rounding
+                // push its full stop onto a second line.
+                part.TextWrapping=TextWrapping.NoWrap;
             }
             StackPanel exampleContent;
             var drawer=CreateExampleDrawer(out exampleContent);
@@ -1282,6 +1319,39 @@ namespace Pisces
             bool studyLanguage=expanded || (source.Result!=null && source.Result.direction==source.FirstLanguage+"-"+source.SecondLanguage);
             return LanguageRouting.IsSingleWord(titleText,studyLanguage ? source.SecondLanguage : source.FirstLanguage);
         }
+        // Words and short phrases read as a heading. Sentences and paragraphs use body text,
+        // which fits roughly twice as much into the same scroll height and reads more easily.
+        const double HeadlineSize=21,BodySize=16,BodyLineHeight=24;
+        static bool IsShortTitle(string text)
+        {
+            if(String.IsNullOrWhiteSpace(text))return true;
+            text=text.Trim();
+            if(text.IndexOf('\n')>=0)return false;
+            int width=0;
+            // Wide (CJK) characters take about twice the advance of Latin letters.
+            foreach(char c in text)width+=c>=0x2E80 ? 2 : 1;
+            return width<=36;
+        }
+        void SetTitleStyle(bool headline)
+        {
+            double size=headline ? HeadlineSize : BodySize;
+            if(line.FontSize==size)return;
+            line.FontSize=size;
+            line.FontWeight=headline ? FontWeights.SemiBold : FontWeights.Normal;
+            // Headings keep Ideal layout for their letterforms; body text inherits Display.
+            if(headline)TextOptions.SetTextFormattingMode(line,TextFormattingMode.Ideal);
+            else line.ClearValue(TextOptions.TextFormattingModeProperty);
+            if(headline)
+            {
+                line.ClearValue(TextBlock.LineHeightProperty);
+                line.ClearValue(TextBlock.LineStackingStrategyProperty);
+            }
+            else
+            {
+                line.LineStackingStrategy=LineStackingStrategy.BlockLineHeight;
+                line.LineHeight=BodyLineHeight;
+            }
+        }
         void ShowText(string text, string ipa, string usage, bool translated,bool waiting=false,string notice=null)
         {
             if(closing)return;
@@ -1300,6 +1370,7 @@ namespace Pisces
             copyFeedback.Stop();
             translationToCopy = translated ? text : null;
             singleWordTitle = translated && IsSingleWordTitle(reading,text);
+            SetTitleStyle(waiting || singleWordTitle || ((translated || expanded) && IsShortTitle(text)));
             if(selectedWords!=null){selectedWords.Reset();selectedWords=null;}
             ((WordSurface)translationText.Content).Reset();
             line.ToolTip=null;
@@ -1310,6 +1381,10 @@ namespace Pisces
             moreButton.Visibility=waiting ? Visibility.Collapsed : Visibility.Visible;
             UpdateMenuActions();
             translationRun.Text=text??"";
+            string fullForm=translated && reading!=null && reading.Result!=null && text==reading.Result.Plain ? reading.Result.expansion : null;
+            expansionWords.Reset();
+            expansionLine.Text=fullForm??"";
+            expansionWords.Visibility=fullForm==null ? Visibility.Collapsed : Visibility.Visible;
             phoneticRun.Text=(reading!=null && reading.SecondLanguage=="en" ? Pronunciation.EnglishDisplay(ipa) : ipa)??"";
             PlaceSummaryActions();
             if(lineActions.Children.Count>0)translationRun.Text=translationRun.Text.TrimEnd();
@@ -1331,13 +1406,25 @@ namespace Pisces
             if(captureHide!=null)return captureHide.Task;
             var hidden=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             captureHide=hidden;
+            GlassStats.Note("hide "+GetHashCode()+" revealed="+revealed+" closing="+closing+" motion="+motion);
             if(!closing)StartExit();
+            // A capture must never wait on an animation that fails to finish.
+            var guard=new DispatcherTimer(DispatcherPriority.Normal) {Interval=TimeSpan.FromMilliseconds(400)};
+            guard.Tick+=delegate {
+                guard.Stop();
+                if(captureHide!=hidden)return;
+                GlassStats.Note("hide "+GetHashCode()+" forced, visible="+IsVisible);
+                if(IsVisible)Hide();
+                FinishCaptureHide();
+            };
+            guard.Start();
             return hidden.Task;
         }
         void FinishCaptureHide()
         {
             var hidden=captureHide;
             captureHide=null;
+            if(hidden!=null)GlassStats.Note("hide "+GetHashCode()+" done");
             if(hidden!=null)hidden.TrySetResult(true);
         }
         void Dismiss()

@@ -91,7 +91,7 @@ namespace Pisces
             Part<TextBlock>("RecentDetailStatus").Text="正在读取…";
             Part<RadioButton>("RecentTranslationTab").IsChecked=true;
             Part<Button>("BackFromRecent").Focus();
-            RevealWorkspace(detail,5,0);
+            RevealWorkspace(detail,DepthShift,0);
             LoadRecentDetail(choice);
         }
         async void LoadRecentDetail(RecentChoice choice)
@@ -144,6 +144,8 @@ namespace Pisces
             var previous=recentChoice;
             if(previous==null){CloseRecent();return;}
             LeaveRecentDetail();
+            // Mirror the detail's entrance: the list returns from the opposite side.
+            RevealWorkspace(Part<Grid>("RecentOverview"),-DepthShift,0);
             var list=Part<ListBox>("RecentRecords");
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(delegate {
                 if(!RecentOpen || recentChoice!=null || !list.IsVisible || !recentRows.Contains(previous))return;

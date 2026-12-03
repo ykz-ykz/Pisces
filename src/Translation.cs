@@ -82,6 +82,7 @@ namespace Pisces
         public ImageBlock[] blocks { get; set; }
         public string direction { get; set; }
         public string ipa { get; set; }
+        public string expansion { get; set; }
         public string readingId { get; set; }
         internal string[] WordReadings;
         public string readings { get; set; }
@@ -92,7 +93,7 @@ namespace Pisces
         {
             return new[]{source.FirstLanguage+"-"+source.SecondLanguage,source.SecondLanguage+"-"+source.FirstLanguage,"mixed","other-"+source.FirstLanguage};
         }
-        public static object Schema(Reading source,bool image,bool askIpa)
+        public static object Schema(Reading source,bool image,bool askIpa,bool askExpansion=false)
         {
             var text = new { type = "string" };
             var props = new Dictionary<string, object>();
@@ -103,6 +104,7 @@ namespace Pisces
                 required = new[] { "text", "box" } } };
             var required=props.Keys.ToList();
             if(askIpa)props["ipa"]=text;
+            if(askExpansion)props["expansion"]=text;
             if(source.ContextChoices!=null)
             {
                 props["readingId"]=new {type="string",@enum=source.ContextChoices
@@ -112,10 +114,11 @@ namespace Pisces
             if(source.IncludeReadings)props["readings"]=text;
             return new { type = "object", properties = props, required = required };
         }
-        public static string ChatFormat(Reading source,bool image,bool askIpa)
+        public static string ChatFormat(Reading source,bool image,bool askIpa,bool askExpansion=false)
         {
             var extra=source.IncludeReadings ? ",\"readings\":\"word=/IPA/ …\"" : "";
             if(source.ContextChoices!=null)extra+=",\"readingId\":\"…\"";
+            if(askExpansion)extra+=",\"expansion\":\"Full Form\"";
             return " JSON only: {\"direction\":\""+Directions(source)[0]+"\","+
                 (image ? "\"blocks\":[{\"text\":\"…\",\"box\":[0,0,100,100]}]" : "\"cells\":[\"…\"]")+
                 (askIpa ? ",\"ipa\":\"/…/\"" : "")+extra+"}. Allowed directions: "+String.Join(", ",Directions(source))+".";
@@ -152,8 +155,17 @@ namespace Pisces
                 result.direction=Regex.IsMatch(result.direction,@"^[a-z]{2,3}-"+Regex.Escape(source.FirstLanguage)+"$")
                     ? "other-"+source.FirstLanguage : InferDirection(source,result.Plain);
             NormalizeDirection(source,result);
+            result.expansion=CleanExpansion(source,result.expansion);
             result.ApplyPronunciation(source);
             return result;
+        }
+        static string CleanExpansion(Reading source,string expansion)
+        {
+            if(String.IsNullOrWhiteSpace(expansion) || source.Image!=null || source.Layout.Cells.Count!=1)return null;
+            expansion=Regex.Replace(expansion.Trim().Trim('"','“','”','(',')','（','）'),@"\s+"," ");
+            string term=source.Layout.Cells[0].Trim();
+            if(expansion.Length<=term.Length || expansion.Length>120 || String.Equals(expansion,term,StringComparison.OrdinalIgnoreCase))return null;
+            return expansion;
         }
         static void NormalizeDirection(Reading source,Translation result)
         {

@@ -65,7 +65,12 @@ namespace Pisces
             TopMost=true; ShowInTaskbar=false; KeyPreview=true;
             Text="Pisces · 屏幕翻译";
             Controls.Add(panel);
-            animation.Tick+=delegate { if(fade.ElapsedMilliseconds>=160)animation.Stop(); Invalidate(); };
+            animation.Tick+=delegate {
+                if(fade.ElapsedMilliseconds>=160)animation.Stop();
+                // Only the translated blocks change during the fade. Repainting just their
+                // rectangles avoids redrawing the whole frozen monitor every 16 ms.
+                foreach(var label in labels)Invalidate(label.Bounds);
+            };
         }
 
         protected override async void OnShown(EventArgs e)
@@ -197,7 +202,9 @@ namespace Pisces
         {
             var g=e.Graphics;
             if(frame==null)return;
-            g.DrawImageUnscaled(frame,0,0);
+            // Copy only the invalidated part of the frozen frame, pixel for pixel.
+            var dirty=Rectangle.Intersect(e.ClipRectangle,new Rectangle(Point.Empty,frame.Size));
+            if(!dirty.IsEmpty)g.DrawImage(frame,dirty,dirty,GraphicsUnit.Pixel);
             if(cropOrigin.HasValue){
                 ScreenChrome.Frame(g,cropArea,scale,true);
                 return;

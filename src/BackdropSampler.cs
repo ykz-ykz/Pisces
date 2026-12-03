@@ -41,6 +41,14 @@ namespace Pisces
         internal static void RegisterPopup(IntPtr hwnd)
         {
             lock(filterGate)if(hwnd!=IntPtr.Zero && excludedWindows.Add(hwnd))filterVersion++;
+            if(DesktopDuplication.Supported)DesktopDuplication.Exclude(hwnd,GlassQuality.Duplication);
+        }
+        internal static void RefreshDuplicationExclusion()
+        {
+            if(!DesktopDuplication.Supported)return;
+            int version;
+            bool excluded=GlassQuality.Duplication;
+            foreach(var hwnd in Exclusions(out version))DesktopDuplication.Exclude(hwnd,excluded);
         }
         internal static void UnregisterPopup(IntPtr hwnd)
         {

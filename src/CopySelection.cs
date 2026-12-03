@@ -41,7 +41,9 @@ namespace Pisces
             public DeviceInput device;
             public Input(ushort vk,bool up)
             {
-                type=1; device=new DeviceInput {keyboard=new KeyboardInput {key=vk,flags=(up?2u:0u)|(vk==0x2d?1u:0u)}};
+                // Insert, right Alt/Ctrl and the Windows keys are extended keys.
+                bool extended=vk==0x2d || vk==0xa3 || vk==0xa5 || vk==0x5b || vk==0x5c;
+                type=1; device=new DeviceInput {keyboard=new KeyboardInput {key=vk,flags=(up?2u:0u)|(extended?1u:0u)}};
             }
         }
         [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GuiInfo info);
@@ -116,6 +118,26 @@ namespace Pisces
             return GetAsyncKeyState(0x10)<0 || GetAsyncKeyState(0x11)<0 || GetAsyncKeyState(0x12)<0 ||
                 GetAsyncKeyState(0x5b)<0 || GetAsyncKeyState(0x5c)<0 || GetAsyncKeyState(key)<0;
         }
+        // Windows sometimes keeps a modifier logically down after its physical release,
+        // typically Alt after a Ctrl+Alt shortcut. Once the user has had time to let go,
+        // treat any modifier still reported down as stuck and release it, so the copy
+        // keystroke is not turned into Ctrl+Alt+C and the system state is repaired.
+        static void ReleaseStuckKeys(ushort key)
+        {
+            var keys=new List<Input>();
+            bool menuKey=GetAsyncKeyState(0x12)<0 || GetAsyncKeyState(0x5b)<0 || GetAsyncKeyState(0x5c)<0;
+            // A lone Alt or Windows key release opens a menu. An unassigned key between
+            // the press and the release tells Windows it was part of a chord.
+            if(menuKey){keys.Add(new Input(0xe8,false));keys.Add(new Input(0xe8,true));}
+            foreach(var vk in new ushort[]{0xa4,0xa5,0xa0,0xa1,0xa2,0xa3,0x5b,0x5c,key})
+                if(GetAsyncKeyState(vk)<0)keys.Add(new Input(vk,true));
+            if(GetAsyncKeyState(0x12)<0 && !keys.Exists(k=>k.device.keyboard.key==0xa4 || k.device.keyboard.key==0xa5))keys.Add(new Input(0x12,true));
+            if(GetAsyncKeyState(0x10)<0 && !keys.Exists(k=>k.device.keyboard.key==0xa0 || k.device.keyboard.key==0xa1))keys.Add(new Input(0x10,true));
+            if(GetAsyncKeyState(0x11)<0 && !keys.Exists(k=>k.device.keyboard.key==0xa2 || k.device.keyboard.key==0xa3))keys.Add(new Input(0x11,true));
+            if(keys.Count==0)return;
+            SendInput((uint)keys.Count,keys.ToArray(),Marshal.SizeOf(typeof(Input)));
+            Thread.Sleep(15);
+        }
         internal static bool TerminalClass(string name)
         {
             return !String.IsNullOrEmpty(name) && (name.IndexOf("terminal",StringComparison.OrdinalIgnoreCase)>=0 ||
@@ -169,6 +191,7 @@ namespace Pisces
                             Thread.Sleep(12);
                         if(GetClipboardSequenceNumber()==saved.Sequence)
                         {
+                            if(!token.IsCancellationRequested && ModifierDown(copyKey))ReleaseStuckKeys(copyKey);
                             if(token.IsCancellationRequested || (insert && ctrlInsertReserved) || ModifierDown(copyKey) ||
                                 FocusIn(window)!=focus || PasswordEdit(focus) || !sameControl() ||
                                 GetClipboardSequenceNumber()!=saved.Sequence)return null;

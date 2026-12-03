@@ -12,9 +12,11 @@ namespace Pisces
 {
     internal sealed class UsageTrend : Canvas
     {
-        static readonly Brush Ink=new SolidColorBrush(Color.FromRgb(106,83,153));
-        static readonly Brush Muted=new SolidColorBrush(Color.FromRgb(105,99,119));
-        static readonly Brush Rule=new SolidColorBrush(Color.FromRgb(231,227,239));
+        static readonly Brush Ink=Frozen(Color.FromRgb(106,83,153));
+        static readonly Brush Muted=Frozen(Color.FromRgb(105,99,119));
+        static readonly Brush Rule=Frozen(Color.FromRgb(231,227,239));
+        // Shared brushes never change; frozen ones skip change tracking.
+        static Brush Frozen(Color color){var brush=new SolidColorBrush(color);brush.Freeze();return brush;}
         readonly TextBlock readout;
         UsagePeriod data;
         bool tokens;

@@ -87,7 +87,9 @@ namespace Pisces
             }
             lens.Resize(w,h);
             var crop=new Rectangle(b.X-sourceBounds.X,b.Y-sourceBounds.Y,b.Width,b.Height);
+            long lensStart=GlassStats.Now;
             bool changed=lens.Update(source,crop,sourceBounds.Size,geometry || (freshTile && !identicalInput));
+            GlassStats.Lens(lensStart);
             freshTile=false;lastCrop=b;lensWidth=w;lensHeight=h;
             // Moving across identical desktop pixels only changes their screen address.
             // Uploading the same bitmap dirties the glass and its WPF effects again.
@@ -130,7 +132,11 @@ namespace Pisces
             // The live timer is nominally 15 ms. Leave jitter headroom so a tick just
             // before a 16.7 ms boundary does not skip a whole display frame.
             bool uncovered=tracking && !Covers(viewport) && (previousTravel==null || !previousTravelBounds.Contains(viewport));
-            int maxRate=uncovered ? 60 : quietDrag && retained ? 10 : quietSource ? 5 : tracking || resizing ? 30 : 75;
+            // A desktop read costs tens of milliseconds and wakes the compositor. While the
+            // retained tile still covers a moving lens, refresh only slowly for live video.
+            bool fast=GlassCaptureThread.Fast;
+            int maxRate=uncovered ? 60 : tracking && retained ? (fast ? (GlassQuality.Light ? 15 : 30) : GlassQuality.Light || quietDrag ? 3 : 6) :
+                quietSource ? (fast ? 10 : 5) : tracking || resizing ? 30 : fast && !GlassQuality.Light ? 90 : 75;
             bool idle=quietSource && !tracking && !resizing;
             long period=Stopwatch.Frequency/maxRate;
             if(idle ? now/period==lastStart/period :
@@ -164,7 +170,9 @@ namespace Pisces
                 bool reuse=shared!=null && previous!=null && previousBounds==capture &&
                     SameCrop(previous,previousBounds,shared,sharedArea,capture);
                 var target=reuse ? previous : CaptureBuffer(buffer,capture);
+                long readStart=GlassStats.Now;
                 bool captured=sharedArea.IsEmpty ? worker.Read(capture,target,!idle) : shared!=null;
+                if(sharedArea.IsEmpty)GlassStats.Capture(readStart);
                 if(shared!=null && !reuse)CopyRegion(shared,sharedArea,target,capture,capture);
                 bool identical=reuse || (captured && previous!=null && SameCrop(previous,previousBounds,target,capture,compareBounds));
                 bool updated=false;
