@@ -10,6 +10,10 @@ namespace Pisces
     internal static class UpdateMirror
     {
         internal const string Root="http://101.200.39.47/pisces";
+        internal static string Asset(string hash,string fileName)
+        {
+            return Root+"/assets/"+hash.ToLowerInvariant()+"/"+Uri.EscapeDataString(fileName);
+        }
         internal sealed class Envelope
         {
             public string payload {get;set;}

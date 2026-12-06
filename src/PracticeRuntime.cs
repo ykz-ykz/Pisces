@@ -125,19 +125,44 @@ namespace Pisces
             return ready;
         }
 
+        static string MirrorUrl(string url,string hash)
+        {
+            string name=Path.GetFileName(new Uri(url).AbsolutePath);
+            return string.IsNullOrEmpty(name) ? null : UpdateMirror.Asset(hash,name);
+        }
+
         static async Task Fetch(HttpClient client,string url,string hash,string file,Action<int> progress,CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             if(File.Exists(file) && HashMatches(file,hash))return;
             progress(-1);
+            string mirror=MirrorUrl(url,hash);
+            if(mirror!=null)
+            {
+                try
+                {
+                    await FetchFrom(client,mirror,hash,file,progress,token,true).ConfigureAwait(false);
+                    return;
+                }
+                catch(Exception ex)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if(!(ex is HttpRequestException || ex is InvalidDataException || ex is IOException))throw;
+                }
+            }
+            await FetchFrom(client,url,hash,file,progress,token,false).ConfigureAwait(false);
+        }
+
+        static async Task FetchFrom(HttpClient client,string url,string hash,string file,Action<int> progress,CancellationToken token,bool mirror)
+        {
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(token))
             {
-                deadline.CancelAfter(TimeSpan.FromMinutes(5));
+                deadline.CancelAfter(mirror ? TimeSpan.FromMinutes(2) : TimeSpan.FromMinutes(5));
                 for(int attempt=0;;attempt++)
                 {
                     try
                     {
-                        await Transfer(client,url,file,progress,deadline.Token).ConfigureAwait(false);
+                        await Transfer(client,url,file,progress,deadline.Token,mirror).ConfigureAwait(false);
                         if(!HashMatches(file,hash))throw new InvalidDataException("下载校验失败，请再试一次。");
                         return;
                     }
@@ -146,8 +171,8 @@ namespace Pisces
                         token.ThrowIfCancellationRequested();
                         if(ex is InvalidDataException)File.Delete(file);
                         if(deadline.IsCancellationRequested)throw new IOException(new Uri(url).Host+" 下载超时，进度已保留。",ex);
-                        if(!(ex is HttpRequestException || ex is InvalidDataException || ex is IOException))throw;
-                        if(attempt!=0)
+                        if(!(ex is HttpRequestException || ex is InvalidDataException || ex is IOException || ex is TaskCanceledException))throw;
+                        if(mirror || attempt!=0)
                         {
                             if(ex is InvalidDataException)throw;
                             throw new IOException(new Uri(url).Host+" 下载中断，进度已保留。请检查网络后重试。",ex);
@@ -165,13 +190,15 @@ namespace Pisces
                 return String.Equals(BitConverter.ToString(sha.ComputeHash(input)).Replace("-",""),hash,StringComparison.OrdinalIgnoreCase);
         }
 
-        static async Task Transfer(HttpClient client,string url,string file,Action<int> progress,CancellationToken token)
+        static async Task Transfer(HttpClient client,string url,string file,Action<int> progress,CancellationToken token,bool mirror)
         {
             long offset=File.Exists(file) ? new FileInfo(file).Length : 0;
             using(var request=new HttpRequestMessage(HttpMethod.Get,url))
+            using(var headerTimeout=mirror ? CancellationTokenSource.CreateLinkedTokenSource(token) : null)
             {
+                if(headerTimeout!=null)headerTimeout.CancelAfter(TimeSpan.FromSeconds(8));
                 if(offset>0)request.Headers.Range=new RangeHeaderValue(offset,null);
-                using(var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false))
+                using(var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,headerTimeout!=null ? headerTimeout.Token : token).ConfigureAwait(false))
                 {
                     if(response.StatusCode==HttpStatusCode.RequestedRangeNotSatisfiable)
                         throw new InvalidDataException("下载位置已失效，请重试。");

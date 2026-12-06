@@ -27,9 +27,10 @@ namespace Pisces
         {
             get { return mode==GlassMode.Saver || (mode==GlassMode.Auto && (RenderTier==0 || slowDrag)); }
         }
-        // Prefer a DWM-composed display surface. Create glass-layered.on next to Pisces.exe
-        // to force the previous UpdateLayeredWindow path for comparison.
-        internal static readonly bool ComposedWindow=!File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"glass-layered.on"));
+        // Use the standard layered WPF surface by default; DWM-composed D3D9Ex layered
+        // windows can misalign or blank on hybrid-GPU / virtual-display setups. Create
+        // glass-composed.on next to Pisces.exe to opt into the composed path.
+        internal static readonly bool ComposedWindow=File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"glass-composed.on"));
         internal static string Display="?",InputWindow="?";
         internal static volatile string Capture="magnifier";
         static volatile int captureMode;

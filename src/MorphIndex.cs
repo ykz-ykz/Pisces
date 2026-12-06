@@ -44,21 +44,29 @@ namespace Pisces
                 if(Hash(stored)==IndexHash)return new MorphIndex(stored);
             }
             string tail="/eng/eng.derivational.v1.tsv";
-            var urls=new[]{"https://raw.githubusercontent.com/kbatsuren/MorphyNet/"+Revision+tail,
+            var urls=new[]{
+                UpdateMirror.Asset(SourceHash,"eng.derivational.v1.tsv"),
+                "https://raw.githubusercontent.com/kbatsuren/MorphyNet/"+Revision+tail,
                 "https://cdn.jsdelivr.net/gh/kbatsuren/MorphyNet@"+Revision+tail};
             byte[] source=null;
             using(var http=new HttpClient(new HttpClientHandler{AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate}) {
                 Timeout=TimeSpan.FromSeconds(35),MaxResponseContentBufferSize=SourceBytes })
             {
-                foreach(var url in urls)
+                for(int i=0;i<urls.Length;i++)
                 {
                     try
                     {
-                        var data=await http.GetByteArrayAsync(url).ConfigureAwait(false);
-                        if(data.Length==SourceBytes && Hash(data)==SourceHash){source=data;break;}
+                        using(var cts=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(i==0 ? 15 : 35)))
+                        using(var response=await http.GetAsync(urls[i],cts.Token).ConfigureAwait(false))
+                        {
+                            response.EnsureSuccessStatusCode();
+                            var data=await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                            if(data.Length==SourceBytes && Hash(data)==SourceHash){source=data;break;}
+                        }
                     }
                     catch(HttpRequestException) { }
                     catch(TaskCanceledException) { }
+                    catch(IOException) { }
                 }
             }
             if(source==null)throw new IOException("未能下载或校验英语构词库");

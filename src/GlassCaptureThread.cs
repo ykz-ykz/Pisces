@@ -17,7 +17,7 @@ namespace Pisces
         internal readonly Dispatcher Worker;
         readonly Dispatcher ui=Dispatcher.CurrentDispatcher;
         BackdropSampler sampler;
-        long firstMiss;
+        long firstMiss,recreateAfter;
         sealed class Request
         {
             internal Rectangle Area;
@@ -95,13 +95,15 @@ namespace Pisces
             else if(duplication!=null){duplication.Dispose();duplication=null;}
             Fast=false;GlassQuality.Capture="magnifier";
             if(sampler==null)sampler=new BackdropSampler();
-            if(sampler.TryReadExact(bounds,target,keepWarm)){firstMiss=0;return true;}
+            if(sampler.TryReadExact(bounds,target,keepWarm)){firstMiss=0;recreateAfter=0;return true;}
             long now=Stopwatch.GetTimestamp();
             if(firstMiss==0)firstMiss=now;
-            else if(now-firstMiss>Stopwatch.Frequency*2)
+            else if(now-firstMiss>Stopwatch.Frequency*2 && now>=recreateAfter)
             {
-                // Recreate the same capture surface after a display/driver reset.
+                // Recreate the same capture surface after a display/driver reset, with a
+                // cooldown so continuous failures cannot thrash DWM / Magnification.dll.
                 sampler.Dispose();sampler=null;firstMiss=0;
+                recreateAfter=now+Stopwatch.Frequency*10;
             }
             return false;
         }

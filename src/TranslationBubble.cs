@@ -339,6 +339,15 @@ namespace Pisces
                         SetFrameClock(frames);
                         RefreshGlass();
                     }, PresentGlass);
+                    // Never leave a bubble stuck at Opacity=0 if desktop capture stalls.
+                    var fallbackReveal=new DispatcherTimer(DispatcherPriority.Normal) { Interval=TimeSpan.FromMilliseconds(600) };
+                    fallbackReveal.Tick+=delegate {
+                        fallbackReveal.Stop();
+                        if(revealed || closing || !IsVisible)return;
+                        finish.SetOpaqueMaterial(systemTone);SetInk(systemTone);
+                        RevealMaterial();
+                    };
+                    fallbackReveal.Start();
                 }
                 else RevealMaterial();
             };
@@ -1051,6 +1060,7 @@ namespace Pisces
             FadeAction(readAloud,menuOpen || (compactStatus!=null && compactStatus.Visibility==Visibility.Visible) ||
                 (reading!=null && speech.Current==reading));
             FadeAction(moreButton,recording!=null || menuOpen);
+            UpdateExampleSpeakers();
         }
         void FadeAction(Button button,bool active)
         {

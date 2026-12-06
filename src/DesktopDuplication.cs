@@ -70,23 +70,32 @@ namespace Pisces
             internal bool HasFrame;
         }
         readonly List<Output> outputs=new List<Output>();
-        int failures;
+        int failures,tempMisses;
+        long retryAt;
         // The worker stops trying after repeated hard failures and falls back for good.
         internal bool Broken {get{return failures>=4;}}
         internal string Problem {get;private set;}
 
+        void Backoff(string problem)
+        {
+            Problem=problem;
+            tempMisses=Math.Min(5,tempMisses+1);
+            int seconds=Math.Min(15,1<<(tempMisses-1));
+            retryAt=System.Diagnostics.Stopwatch.GetTimestamp()+System.Diagnostics.Stopwatch.Frequency*seconds;
+        }
         internal bool TryRead(Rectangle bounds,int[] target)
         {
             if(Broken || bounds.Width<1 || bounds.Height<1)return false;
+            if(retryAt!=0 && System.Diagnostics.Stopwatch.GetTimestamp()<retryAt)return false;
             try
             {
                 var output=Find(bounds);
                 if(output==null)return false;
                 if(output.Duplication==IntPtr.Zero && !Duplicate(output))return false;
                 if(!Pump(output))return false;
-                if(!output.HasFrame)return false;
+                if(!output.HasFrame){Release(ref output.Duplication);Backoff("no initial frame");return false;}
                 if(!Copy(output,bounds,target))return false;
-                failures=0;
+                failures=0;tempMisses=0;retryAt=0;
                 return true;
             }
             catch(Exception ex)
@@ -185,7 +194,7 @@ namespace Pisces
                                     // The secure desktop, a disconnected session or too many
                                     // duplicating apps are temporary. Retry on a later read.
                                     bool temporary=hr==unchecked((int)0x80070005) || hr==unchecked((int)0x887A0022) || hr==unchecked((int)0x887A0028);
-                                    if(temporary)Problem="duplicate busy 0x"+hr.ToString("X8");
+                                    if(temporary)Backoff("duplicate busy 0x"+hr.ToString("X8"));
                                     else Fail("duplicate 0x"+hr.ToString("X8"));
                                     return false;
                                 }

@@ -352,6 +352,11 @@ namespace Pisces
                     0x214u | (visible ? 0x40u : 0x80u)); // no activate, z-order or owner reordering
             }
             if(!visible || display==null || display.IsDisposed || owner.IsDisposed)return;
+            ownerTarget=owner.CompositionTarget;
+            displayTarget=display.CompositionTarget;
+            if(ownerTarget==null || displayTarget==null)return;
+            from=ownerTarget.TransformFromDevice;
+            to=displayTarget.TransformFromDevice;
             var viewbox=new Rect(pixels.X*from.M11,pixels.Y*from.M22,bounds.Width*from.M11,bounds.Height*from.M22);
             var viewport=new Rect(0,0,bounds.Width*to.M11,bounds.Height*to.M22);
             if(brush.Viewbox==viewbox && lastViewport==viewport)return;

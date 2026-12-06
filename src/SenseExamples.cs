@@ -4,11 +4,13 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 
 namespace Pisces
 {
@@ -21,6 +23,14 @@ namespace Pisces
         Border openExampleDrawer;
         Action afterExampleExit;
         AnimationClock exampleExit;
+        readonly List<ExampleSpeaker> exampleSpeakers=new List<ExampleSpeaker>();
+
+        sealed class ExampleSpeaker
+        {
+            internal Button Button;
+            internal Path Icon;
+            internal Reading Reading;
+        }
 
         sealed class SenseItem
         {
@@ -311,10 +321,33 @@ namespace Pisces
             return drawer;
         }
 
+        void StopExampleSpeech()
+        {
+            if(speech.Current!=null && exampleSpeakers.Exists(s=>s.Reading==speech.Current))speech.Stop();
+        }
+        void ClearExampleSpeakers()
+        {
+            StopExampleSpeech();
+            exampleSpeakers.Clear();
+        }
+        void UpdateExampleSpeakers()
+        {
+            foreach(var item in exampleSpeakers)
+            {
+                bool playing=speech.Current==item.Reading;
+                item.Icon.Data=playing ? StopShape : SpeakerShape;
+                string label=playing ? "停止朗读" : "朗读例句";
+                item.Button.ToolTip=label;
+                AutomationProperties.SetName(item.Button,label);
+                item.Button.IsEnabled=recording==null;
+                FadeAction(item.Button,playing);
+            }
+        }
         void ClearExampleSelection()
         {
             var op=exampleRequest;exampleRequest=null;
             if(op!=null)op.Cancel();
+            StopExampleSpeech();
             if(activeSense!=null){activeSense.Run.TextDecorations=null;activeSense=null;}
             afterExampleExit=null;
             if(openExampleDrawer!=null)openExampleDrawer.IsHitTestVisible=false;
@@ -322,6 +355,7 @@ namespace Pisces
         void HideExampleDrawer()
         {
             exampleExit=null;
+            ClearExampleSpeakers();
             var drawer=openExampleDrawer;openExampleDrawer=null;
             if(drawer==null)return;
             drawer.Visibility=Visibility.Collapsed;
@@ -436,7 +470,9 @@ namespace Pisces
 
         void RenderSenseExamples(StackPanel hostPanel,DictionaryExample[] items,string word)
         {
+            ClearExampleSpeakers();
             hostPanel.Children.Clear();
+            var source=reading;
             for(int i=0;i<items.Length;i++)
             {
                 var ex=items[i];
@@ -444,8 +480,38 @@ namespace Pisces
                 sentence.Foreground=line.Foreground;
                 sentence.LineHeight=19;
                 if(i>0)sentence.Margin=new Thickness(0,6,0,0);
-                AddBoldTargetRuns(sentence,ex.Sentence,word);
-                hostPanel.Children.Add(WrapWords(sentence));
+                var textSpan=new Span();
+                AddBoldTargetRuns(textSpan.Inlines,ex.Sentence,word);
+                sentence.Inlines.Add(textSpan);
+                var words=WrapWords(sentence);
+                words.SelectableText=textSpan;
+                string spoken=StripBoldMarkers(ex.Sentence).Trim();
+                if(source!=null && spoken.Length>0)
+                {
+                    var exReading=new Reading {
+                        Selection=spoken,
+                        FirstLanguage=source.FirstLanguage,
+                        SecondLanguage=source.SecondLanguage,
+                        Result=new Translation { direction=source.SecondLanguage+"-"+source.FirstLanguage }
+                    };
+                    var icon=Glyph("M0,0");icon.Data=SpeakerShape;
+                    icon.Stroke=speaker.Stroke;
+                    var button=IconButton(icon,"朗读例句",inkOffsetY:-.375);
+                    button.Width=22;button.Height=19;
+                    button.Opacity=0;button.IsHitTestVisible=false;
+                    button.IsKeyboardFocusedChanged+=delegate { UpdateHoverActions(); };
+                    button.IsMouseCapturedChanged+=delegate { UpdateHoverActions(); };
+                    button.Click+=async delegate {
+                        if(recording!=null || closing)return;
+                        string error=await speech.Toggle(exReading,this);
+                        if(error!=null && reading==source && !closing)ActionNotice(error);
+                    };
+                    var actions=new InlineActions();
+                    InlineActions.Place(button,actions,0);
+                    actions.Fit(sentence,spoken);
+                    exampleSpeakers.Add(new ExampleSpeaker { Button=button, Icon=icon, Reading=exReading });
+                }
+                hostPanel.Children.Add(words);
                 var trans=Label(12.5);
                 trans.Text=ex.Translation;
                 trans.Foreground=phonetic.Foreground;
@@ -453,9 +519,15 @@ namespace Pisces
                 trans.Margin=new Thickness(0,1,0,0);
                 hostPanel.Children.Add(trans);
             }
+            UpdateExampleSpeakers();
         }
 
-        static void AddBoldTargetRuns(TextBlock target,string sentence,string word)
+        static string StripBoldMarkers(string sentence)
+        {
+            return Regex.Replace(sentence ?? "",@"\*\*([^*]+)\*\*","$1");
+        }
+
+        static void AddBoldTargetRuns(InlineCollection target,string sentence,string word)
         {
             var matches=Regex.Matches(sentence,@"\*\*([^*]+)\*\*");
             if(matches.Count>0)
@@ -463,11 +535,11 @@ namespace Pisces
                 int at=0;
                 foreach(Match m in matches)
                 {
-                    if(m.Index>at)target.Inlines.Add(new Run(sentence.Substring(at,m.Index-at)));
-                    target.Inlines.Add(new Run(m.Groups[1].Value){FontWeight=FontWeights.SemiBold});
+                    if(m.Index>at)target.Add(new Run(sentence.Substring(at,m.Index-at)));
+                    target.Add(new Run(m.Groups[1].Value){FontWeight=FontWeights.SemiBold});
                     at=m.Index+m.Length;
                 }
-                if(at<sentence.Length)target.Inlines.Add(new Run(sentence.Substring(at)));
+                if(at<sentence.Length)target.Add(new Run(sentence.Substring(at)));
                 return;
             }
             if(!String.IsNullOrEmpty(word))
@@ -476,13 +548,13 @@ namespace Pisces
                     RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
                 if(m.Success)
                 {
-                    if(m.Index>0)target.Inlines.Add(new Run(sentence.Substring(0,m.Index)));
-                    target.Inlines.Add(new Run(m.Value){FontWeight=FontWeights.SemiBold});
-                    if(m.Index+m.Length<sentence.Length)target.Inlines.Add(new Run(sentence.Substring(m.Index+m.Length)));
+                    if(m.Index>0)target.Add(new Run(sentence.Substring(0,m.Index)));
+                    target.Add(new Run(m.Value){FontWeight=FontWeights.SemiBold});
+                    if(m.Index+m.Length<sentence.Length)target.Add(new Run(sentence.Substring(m.Index+m.Length)));
                     return;
                 }
             }
-            target.Inlines.Add(new Run(sentence));
+            target.Add(new Run(sentence));
         }
     }
 }
