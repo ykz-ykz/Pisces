@@ -51,6 +51,35 @@ namespace Pisces
         {
             return ReadForHotkey(window,cursor,expandWords,CancellationToken.None);
         }
+        // Read only the current UIA text selection anchor (no clipboard or hotkey fallback).
+        internal static Point? ReadAnchor(IntPtr window, Point cursor, out Rectangle selectionBounds)
+        {
+            selectionBounds=Rectangle.Empty;
+            if (window==IntPtr.Zero || Native.GetForegroundWindow()!=window) return null;
+            IUIAutomation automation = new CUIAutomation8();
+            var walker = automation.RawViewWalker;
+            bool password=false;
+            Reading result=null;
+            var checkedDocuments = new HashSet<IntPtr>();
+            try
+            {
+                var focus=automation.GetFocusedElement();
+                result=Search(focus,walker,window,false,checkedDocuments,out password);
+            }
+            catch (InvalidOperationException) { }
+            catch (COMException) { }
+            if(result==null && !password && Native.GetForegroundWindow()==window && Native.GetAncestor(Native.WindowFromPoint(cursor),2)==window)
+            {
+                try { result=Search(automation.ElementFromPoint(new tagPOINT { x=cursor.X, y=cursor.Y }),walker,window,false,checkedDocuments,out password); }
+                catch (InvalidOperationException) { }
+                catch (COMException) { }
+            }
+            if(result==null && !password && Native.GetForegroundWindow()==window)
+                result=ReadRendererSelection(automation,walker,window,false,checkedDocuments);
+            if(password || result==null || !result.Anchor.HasValue) return null;
+            selectionBounds=result.SelectionBounds ?? Rectangle.Empty;
+            return result.Anchor;
+        }
         internal static Reading ReadForHotkey(IntPtr window, Point cursor, bool expandWords,CancellationToken token,
             bool ctrlCReserved=false,bool ctrlInsertReserved=false)
         {

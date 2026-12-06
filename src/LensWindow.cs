@@ -93,6 +93,50 @@ namespace Pisces
         {
             await CaptureSource(snip?CaptureKind.Screenshot:CaptureKind.Selection,foreground,point);
         }
+        internal async void TranslateFromBridge(string text,string context,IntPtr foreground,System.Drawing.Point cursor,System.Drawing.Point? explicitAnchor)
+        {
+            if(quitting || String.IsNullOrWhiteSpace(text))return;
+            string selection=text.Trim();
+            string before="",after="";
+            if(!String.IsNullOrWhiteSpace(context))
+            {
+                string sentence=context.Trim();
+                int idx=sentence.IndexOf(selection,StringComparison.Ordinal);
+                if(idx<0)idx=sentence.IndexOf(selection,StringComparison.OrdinalIgnoreCase);
+                if(idx>=0)
+                {
+                    before=sentence.Substring(0,idx);
+                    after=sentence.Substring(idx+selection.Length);
+                }
+                else if(!String.Equals(sentence,selection,StringComparison.OrdinalIgnoreCase))
+                {
+                    before=sentence+" ";
+                }
+            }
+            System.Drawing.Point anchor=cursor;
+            System.Drawing.Rectangle bounds=System.Drawing.Rectangle.Empty;
+            if(explicitAnchor.HasValue)
+            {
+                anchor=explicitAnchor.Value;
+            }
+            else if(foreground!=IntPtr.Zero)
+            {
+                var found=await Task.Run(()=> {
+                    System.Drawing.Rectangle rect;
+                    var pt=SelectionCapture.ReadAnchor(foreground,cursor,out rect);
+                    return Tuple.Create(pt,rect);
+                });
+                if(found.Item1.HasValue)
+                {
+                    anchor=found.Item1.Value;
+                    bounds=found.Item2;
+                }
+            }
+            if(quitting)return;
+            var next=new Reading {Selection=selection,Before=before,After=after,SourceWindow=foreground,Anchor=anchor,SelectionBounds=bounds.IsEmpty ? (System.Drawing.Rectangle?)null : bounds,UsageActivity="网页划词"};
+            if(before.Length>0 || after.Length>0)SentenceContext.Trim(next);
+            await StartTranslation(next,anchor,null,true);
+        }
         async void CaptureClipboardFromTray()
         {
             await CaptureSource(CaptureKind.ClipboardText);

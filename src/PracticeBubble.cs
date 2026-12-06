@@ -37,9 +37,10 @@ namespace Pisces
             compactStatus.VerticalAlignment=VerticalAlignment.Center;
             compactStatus.TextWrapping=TextWrapping.NoWrap;
             compactStatus.Visibility=Visibility.Collapsed;
+            double bleed=BubblePanel.InkBleed;
             practicePrompt=Label(14);
             practicePrompt.Foreground=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : secondaryInk;
-            practicePrompt.Margin=new Thickness(1,3,0,0);
+            practicePrompt.Margin=new Thickness(bleed+1,bleed+3,bleed,bleed);
             practicePrompt.Visibility=Visibility.Collapsed;
             var practicePromptScroll=new ScrollViewer { Content=practicePrompt,Template=scrollTemplate,MaxHeight=175,
                 VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled };

@@ -18,6 +18,7 @@ namespace Pisces
         readonly Icon icon;
         readonly Forms.NotifyIcon tray;
         readonly CancellationTokenSource lifetime=new CancellationTokenSource();
+        readonly LocalBridgeServer bridge;
         LensWindow window;
 
         internal Resident(Dispatcher dispatcher,bool background)
@@ -30,6 +31,15 @@ namespace Pisces
             tray.DoubleClick+=delegate{Open(false);};
             tray.BalloonTipClicked+=delegate{Open(true);};
             tray.Visible=true;
+            bridge=new LocalBridgeServer((text,context,anchor)=>{
+                if(dispatcher.HasShutdownStarted)return;
+                var foreground=Native.GetForegroundWindow();
+                var cursor=Forms.Cursor.Position;
+                dispatcher.BeginInvoke(new Action(()=>Wake().TranslateFromBridge(text,context,foreground,cursor,anchor)));
+            });
+            string bridgeError;
+            if(!bridge.Start(out bridgeError) && !String.IsNullOrEmpty(bridgeError))
+                tray.ShowBalloonTip(5000,"Pisces 本地接口",bridgeError,Forms.ToolTipIcon.Warning);
             if(!background)return;
             CreateHandle(new Forms.CreateParams {Caption="Pisces tray",Parent=new IntPtr(-3)});
             Preferences settings;
@@ -98,6 +108,7 @@ namespace Pisces
         }
         public void Dispose()
         {
+            bridge.Dispose();
             lifetime.Cancel();lifetime.Dispose();
             ReleaseHotkeys();
             tray.Visible=false;tray.ContextMenu.Dispose();tray.Dispose();icon.Dispose();

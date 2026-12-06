@@ -54,6 +54,7 @@ namespace Pisces
             internal bool RevealDrawer;
             int previousDrawerRow=-1;
             double previousDrawerHeight;
+            double arrangeWidth=double.PositiveInfinity;
 
             internal SenseFlow(TranslationBubble owner,Border drawer,TextBlock part)
             {
@@ -66,16 +67,29 @@ namespace Pisces
 
             protected override Size MeasureOverride(Size available)
             {
+                double width=Math.Min(available.Width,arrangeWidth);
                 Part.Measure(new Size(PartWidth,double.PositiveInfinity));
-                drawer.Measure(new Size(available.Width,double.PositiveInfinity));
-                var limit=new Size(Math.Max(0,available.Width-PartWidth),double.PositiveInfinity);
+                drawer.Measure(new Size(width,double.PositiveInfinity));
+                var limit=new Size(Math.Max(0,width-PartWidth),double.PositiveInfinity);
                 for(int i=2;i<Children.Count;i++)Children[i].Measure(limit);
-                return LayoutRows(available.Width,false);
+                var measured=LayoutRows(width,false);
+                // Match layout rounding so a fractional pixel in ArrangeOverride never triggers an unexpected wrap.
+                return new Size(Math.Ceiling(measured.Width)+1,Math.Ceiling(measured.Height));
             }
 
             protected override Size ArrangeOverride(Size finalSize)
             {
-                LayoutRows(finalSize.Width,true);
+                var arranged=LayoutRows(finalSize.Width,true);
+                if(arranged.Height>finalSize.Height+.5 && finalSize.Width>0 && finalSize.Width<arrangeWidth-.5)
+                {
+                    arrangeWidth=finalSize.Width;
+                    InvalidateMeasure();
+                }
+                else if(arrangeWidth<double.PositiveInfinity && finalSize.Width>arrangeWidth+1)
+                {
+                    arrangeWidth=double.PositiveInfinity;
+                    InvalidateMeasure();
+                }
                 return finalSize;
             }
 
