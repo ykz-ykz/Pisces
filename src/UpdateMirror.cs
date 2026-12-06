@@ -9,7 +9,7 @@ namespace Pisces
 {
     internal static class UpdateMirror
     {
-        internal const string Root="http://101.200.39.47/pisces";
+        internal const string Root="https://ykzykz.cn/pisces";
         internal static string Asset(string hash,string fileName)
         {
             return Root+"/assets/"+hash.ToLowerInvariant()+"/"+Uri.EscapeDataString(fileName);
