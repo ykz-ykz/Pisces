@@ -53,7 +53,7 @@ namespace Pisces
         }
         void OpenUsageHistory()
         {
-            SuspendSettings();CloseRecent();RequestOpen(false);
+            SuspendSettings();CloseRecent();CloseStudy();RequestOpen(false);
             if(UsageOpen){if(UsageDetailsOpen)BackInUsage();return;}
             Part<Grid>("UsagePanel").Visibility=Visibility.Visible;
             usageModel=null;usageKey=UsagePeriod.Today;

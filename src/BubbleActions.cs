@@ -22,10 +22,13 @@ namespace Pisces
     {
         internal Func<Task> Regenerate;
         Popup actionMenu;
-        Button practiceButton,regenerateAction,copyAction;
+        Button practiceButton,regenerateAction,copyAction,starAction;
         const double ActionButtonSize=28,ActionPadding=6;
         Drawing.Rectangle compactPracticeAnchor;
-        System.Windows.Shapes.Path microphone,loadingRing;
+        System.Windows.Shapes.Path microphone,loadingRing,starGlyph;
+        readonly ScaleTransform starPop=new ScaleTransform(1,1);
+        static readonly SolidColorBrush StarGold=CreateFrozen(Color.FromRgb(0xF4,0xB8,0x3A));
+        static SolidColorBrush CreateFrozen(Color c){var b=new SolidColorBrush(c);b.Freeze();return b;}
         System.Windows.Shapes.Rectangle recordingStop;
         readonly RotateTransform practiceRotation=new RotateTransform();
         static readonly TimeSpan MinimumStartupRing=TimeSpan.FromMilliseconds(320);
@@ -101,12 +104,16 @@ namespace Pisces
             if(actionMenu==null)
             {
                 var tools=new Grid {Margin=new Thickness(ActionPadding,2,ActionPadding,2)};
-                for(int i=0;i<3;i++)tools.ColumnDefinitions.Add(new ColumnDefinition {Width=GridLength.Auto});
+                for(int i=0;i<4;i++)tools.ColumnDefinitions.Add(new ColumnDefinition {Width=GridLength.Auto});
                 practiceButton=CreatePracticeButton();
                 regenerateAction=ActionIcon(Glyph("M10.4,5 A4.4,4.4 0 1 0 10,8 M10.4,1.8 V5.2 H7"),"重新生成");
                 copyAction=ActionIcon(Glyph("M3.5,8.5 H2 Q1.5,8.5 1.5,8 V2 Q1.5,1.5 2,1.5 H7 Q7.5,1.5 7.5,2 V3 M4.5,4 H10 Q10.5,4 10.5,4.5 V10 Q10.5,10.5 10,10.5 H4.5 Q4,10.5 4,10 V4.5 Q4,4 4.5,4 Z"),"复制");
-                tools.Children.Add(practiceButton);tools.Children.Add(regenerateAction);tools.Children.Add(copyAction);
-                Grid.SetColumn(regenerateAction,1);Grid.SetColumn(copyAction,2);
+                starGlyph=Glyph("M6,1.2 L7.45,4.15 L10.7,4.62 L8.35,6.9 L8.9,10.15 L6,8.62 L3.1,10.15 L3.65,6.9 L1.3,4.62 L4.55,4.15 Z");
+                starGlyph.RenderTransformOrigin=new Point(.5,.5);
+                starGlyph.RenderTransform=starPop;
+                starAction=ActionIcon(starGlyph,"收藏到生词本");
+                tools.Children.Add(practiceButton);tools.Children.Add(regenerateAction);tools.Children.Add(copyAction);tools.Children.Add(starAction);
+                Grid.SetColumn(regenerateAction,1);Grid.SetColumn(copyAction,2);Grid.SetColumn(starAction,3);
                 practiceButton.Click+=delegate {TogglePractice();};
                 regenerateAction.Click+=async delegate {CloseActions();if(!requestBusy && Regenerate!=null)await Regenerate();};
                 copyAction.Click+=delegate {
@@ -115,6 +122,7 @@ namespace Pisces
                     SetMeter(copy(translationToCopy),false);
                     copyFeedback.Stop();copyFeedback.Start();
                 };
+                starAction.Click+=delegate {ToggleStarWord();};
                 var pane=new Grid();
                 actionBody=new Grid {Margin=BubbleGlass.FrameMargin,Opacity=0,RenderTransform=actionScale,
                     RenderTransformOrigin=new Point(.5,.5)};
@@ -136,7 +144,7 @@ namespace Pisces
                         moreButton.Focus();e.Handled=true;return;
                     }
                     if(e.Key!=Key.Left && e.Key!=Key.Right)return;
-                    var items=tools.Children.OfType<Button>().Where(item=>item.IsEnabled).OrderBy(Grid.GetColumn).ToArray();
+                    var items=tools.Children.OfType<Button>().Where(item=>item.IsVisible && item.IsEnabled).OrderBy(Grid.GetColumn).ToArray();
                     if(items.Length==0)return;
                     int at=Array.FindIndex(items,item=>item.IsKeyboardFocused);
                     int next=at<0 ? 0 : (at+items.Length+(e.Key==Key.Right ? 1 : -1))%items.Length;
@@ -326,6 +334,49 @@ namespace Pisces
             UpdatePracticeButton();
             regenerateAction.IsEnabled=Regenerate!=null && !requestBusy;
             copyAction.IsEnabled=translationToCopy!=null;
+            UpdateStarButton();
+        }
+        bool CanStarWord()
+        {
+            return reading!=null && reading.Result!=null && !String.IsNullOrWhiteSpace(reading.DictionaryWord);
+        }
+        void UpdateStarButton()
+        {
+            if(starAction==null)return;
+            bool allowed=CanStarWord();
+            starAction.Visibility=allowed ? Visibility.Visible : Visibility.Collapsed;
+            if(!allowed)return;
+            bool starred=VocabStore.Local.Contains(reading.DictionaryWord);
+            if(starred)
+            {
+                var brush=SystemParameters.HighContrast ? SystemColors.HighlightBrush : StarGold;
+                starGlyph.Fill=brush;
+                starGlyph.Stroke=brush;
+            }
+            else
+            {
+                starGlyph.Fill=Brushes.Transparent;
+                starGlyph.Stroke=SystemParameters.HighContrast ? SystemColors.WindowTextBrush : actionInk;
+            }
+            string name=starred ? "已收藏 · 点击取消" : "收藏到生词本";
+            starAction.ToolTip=name;
+            AutomationProperties.SetName(starAction,name);
+        }
+        void ToggleStarWord()
+        {
+            if(!CanStarWord())return;
+            bool added=VocabStore.Local.ToggleFromReading(reading);
+            UpdateStarButton();
+            if(motion)
+            {
+                var pop=new DoubleAnimationUsingKeyFrames { Duration=TimeSpan.FromMilliseconds(220) };
+                pop.KeyFrames.Add(new EasingDoubleKeyFrame(1.28,KeyTime.FromPercent(.45),new QuadraticEase { EasingMode=EasingMode.EaseOut }));
+                pop.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(1),new QuadraticEase { EasingMode=EasingMode.EaseInOut }));
+                starPop.BeginAnimation(ScaleTransform.ScaleXProperty,pop);
+                starPop.BeginAnimation(ScaleTransform.ScaleYProperty,pop);
+            }
+            SetMeter(added ? "已收藏到生词本" : "已从生词本移除",false);
+            copyFeedback.Stop();copyFeedback.Start();
         }
         void UpdatePracticeButton()
         {

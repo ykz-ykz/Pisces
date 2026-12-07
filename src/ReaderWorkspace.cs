@@ -46,9 +46,9 @@ namespace Pisces
                 Part<RadioButton>("Tab"+section).Checked+=delegate {ShowSection(section);};
             }
             Part<RadioButton>("TabModels").IsChecked=true;
-            foreach(var name in new[]{"UsagePanel","RecentPanel","Reader"})
+            foreach(var name in new[]{"UsagePanel","RecentPanel","StudyPanel","Reader"})
                 Part<Grid>(name).IsVisibleChanged+=delegate {UpdateWorkspace();};
-            foreach(var name in new[]{"Home","Reader","RecentPanel","UsagePanel","SettingsPanel"})
+            foreach(var name in new[]{"Home","Reader","StudyPanel","RecentPanel","UsagePanel","SettingsPanel"})
             {
                 var page=Part<Grid>(name);
                 page.IsVisibleChanged+=delegate {
@@ -205,15 +205,16 @@ namespace Pisces
             Part<Border>("Sidebar").Width=compact ? 62 : 164;
             Part<TextBlock>("BrandText").Visibility=compact ? Visibility.Collapsed : Visibility.Visible;
             Part<Grid>("Workspace").Margin=width<530 ? new Thickness(12,12,10,10) : new Thickness(26,20,22,14);
+            UpdateStudyBadge();
         }
 
         void UpdateWorkspace()
         {
             var area=Part<Grid>("ReadingArea");
-            area.Visibility=editing || RecentOpen || UsageOpen ? Visibility.Collapsed : Visibility.Visible;
-            string active=editing ? "Config" : UsageOpen ? "OpenUsage" :
+            area.Visibility=editing || RecentOpen || UsageOpen || StudyOpen ? Visibility.Collapsed : Visibility.Visible;
+            string active=editing ? "Config" : UsageOpen ? "OpenUsage" : StudyOpen ? "OpenStudy" :
                 RecentOpen || Part<Grid>("Reader").Visibility==Visibility.Visible ? "OpenRecent" : "NavHome";
-            foreach(var name in new[]{"NavHome","OpenRecent","OpenUsage","Config"})
+            foreach(var name in new[]{"NavHome","OpenStudy","OpenRecent","OpenUsage","Config"})
                 Part<Button>(name).Tag=name==active?"current":null;
             bool moved=navCurrent!=null && navCurrent!=active;
             navCurrent=active;

@@ -42,7 +42,7 @@ namespace Pisces
         bool reflowQueued;
         readonly SpeechPlayback speech=new SpeechPlayback();
         Preferences preferences = new Preferences();
-        bool capturing, editing, quitting, showSource;
+        bool capturing, editing, quitting;
         int captureStarted;
         FrozenScreen frozenScreen;
         Snip activeSnip;
@@ -96,13 +96,19 @@ namespace Pisces
         internal async void TranslateFromBridge(string text,string context,IntPtr foreground,System.Drawing.Point cursor,System.Drawing.Point? explicitAnchor)
         {
             if(quitting || String.IsNullOrWhiteSpace(text))return;
-            string selection=text.Trim();
+            string selection=text;
             string before="",after="";
             if(!String.IsNullOrWhiteSpace(context))
             {
                 string sentence=context.Trim();
                 int idx=sentence.IndexOf(selection,StringComparison.Ordinal);
                 if(idx<0)idx=sentence.IndexOf(selection,StringComparison.OrdinalIgnoreCase);
+                if(idx<0)
+                {
+                    selection=text.Trim();
+                    idx=sentence.IndexOf(selection,StringComparison.Ordinal);
+                    if(idx<0)idx=sentence.IndexOf(selection,StringComparison.OrdinalIgnoreCase);
+                }
                 if(idx>=0)
                 {
                     before=sentence.Substring(0,idx);
@@ -113,6 +119,7 @@ namespace Pisces
                     before=sentence+" ";
                 }
             }
+            else selection=text.Trim();
             System.Drawing.Point anchor=cursor;
             System.Drawing.Rectangle bounds=System.Drawing.Rectangle.Empty;
             if(explicitAnchor.HasValue)
@@ -134,7 +141,10 @@ namespace Pisces
             }
             if(quitting)return;
             var next=new Reading {Selection=selection,Before=before,After=after,SourceWindow=foreground,Anchor=anchor,SelectionBounds=bounds.IsEmpty ? (System.Drawing.Rectangle?)null : bounds,UsageActivity="网页划词"};
-            if(before.Length>0 || after.Length>0)SentenceContext.Trim(next);
+            if(preferences.ExpandWords && (before.Length>0 || after.Length>0) && selection.IndexOfAny(new[]{'\r','\n'})<0)
+                WordBoundaries.Complete(null,next);
+            next.Selection=next.Selection.Trim();
+            if(next.Before.Length>0 || next.After.Length>0)SentenceContext.Trim(next);
             await StartTranslation(next,anchor,null,true);
         }
         async void CaptureClipboardFromTray()
@@ -173,6 +183,7 @@ namespace Pisces
             Click("Config", Settings);
             WireUsage();
             WireRecent();
+            WireStudy();
             Click("Save", SaveSettings);
             Click("Cancel",delegate {if(!CancelServiceAddition())CloseSettings();});
             Click("Copy", CopyTranslation);
@@ -182,8 +193,6 @@ namespace Pisces
                 string error=await speech.Toggle(source);
                 if(error!=null && source==reading)status.Text=error;
             });
-            Click("Source", delegate { SetTab(true); });
-            Click("Translated", delegate { SetTab(false); });
             Click("Send", async delegate { await Send(); });
             WireApiSettings();
             WireLanguagePickers();
@@ -194,6 +203,10 @@ namespace Pisces
                 if (e.Key == Key.Enter) { e.Handled = true; await Send(); }
             };
             PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
+                if(StudyOpen){
+                    HandleStudyKey(e);
+                    return;
+                }
                 if(RecentOpen){
                     if(e.Key==Key.Escape){BackInRecent();e.Handled=true;}
                     return;
@@ -356,13 +369,14 @@ namespace Pisces
                 return;
             }
             Reveal(false);
-            if(settings){CloseRecent();CloseUsageHistory();if(!editing)Settings();}
+            if(settings){CloseRecent();CloseUsageHistory();CloseStudy();if(!editing)Settings();}
         }
         void ShowHome()
         {
             EnsureWorkspace();
             CloseRecent();
             CloseUsageHistory();
+            CloseStudy();
             Part<Grid>("Home").Visibility = Visibility.Visible;
             Part<Grid>("Reader").Visibility = Visibility.Collapsed;
             var unavailable = preferences.ActiveShortcuts.FirstOrDefault(n=>!registered.ContainsKey(n));
@@ -396,17 +410,27 @@ namespace Pisces
             }
             var source=bubbles.Values.Concat(new[]{reading}).FirstOrDefault(r=>r!=null && r.MatchesText(next)) ?? next;
             if(!keepSource && (!showPopup || !IsVisible))ReplaceReading(source);
-            if(source.Result!=null && next.Image==null)
-                RecentStore.Local.Save(RecentTranslation.Text(familyWord==null?"本地复用":"词族翻译",next,source.Result));
+            if(source.Result!=null && next.Image==null){
+                var saved=RecentTranslation.Text(familyWord==null?"本地复用":"词族翻译",next,source.Result,source.RecentId);
+                source.RecentId=saved.Id;
+                RecentStore.Local.Save(saved);
+            }
             if(showPopup)ShowBubble(source,point,parent,familyWord!=null);
-            if(next.Image!=null){CloseUsageHistory();Reveal(true);}
+            if(next.Image!=null){CloseUsageHistory();CloseStudy();Reveal(true);}
             if(source.Result==null)await SendFor(source,null);
         }
         void ShowBubble(Reading source,System.Drawing.Point point,TranslationBubble parent,bool openDictionary=false)
         {
             var popup=new TranslationBubble(point,delegate {
                 EnsureWorkspace();
-                SuspendSettings();CloseRecent();CloseUsageHistory();ReplaceReading(source);ShowReader();Reveal(false);
+                SuspendSettings();CloseRecent();CloseUsageHistory();CloseStudy();ReplaceReading(source);ShowReader();Reveal(false);
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input,new Action(delegate {
+                    if(!quitting && IsVisible && question!=null && question.IsEnabled && Part<Grid>("Reader").Visibility==Visibility.Visible)
+                    {
+                        question.Focus();
+                        question.CaretIndex=question.Text.Length;
+                    }
+                }));
             },CopyText,LoadEntry,speech);
             popup.Regenerate=()=>SendFor(source,null,true);
             popup.SetRequestBusy(requests.ContainsKey(source));
@@ -689,17 +713,40 @@ namespace Pisces
         {
             question.Text=reading.Draft ?? "";
             ShowReader();
-            SetTab(false);
-            status.Text=reading.Status ?? "";
-        }
-        void SetTab(bool source)
-        {
-            showSource = source;
             parkedScroll=0;
-            Part<Button>("Source").Background = source ? Tint : Brushes.Transparent;
-            Part<Button>("Translated").Background = source ? Brushes.Transparent : Tint;
             Render();
             Part<ScrollViewer>("Scroll").ScrollToTop();
+            status.Text=reading.Status ?? "";
+        }
+        static readonly Brush SourceCardBg=Frozen(Color.FromRgb(246, 245, 250));
+        static readonly Brush SourceCardBorder=Frozen(Color.FromRgb(234, 231, 242));
+
+        FrameworkElement BuildSourceCard(string before,string selection,string after)
+        {
+            var paragraph=new Paragraph { Margin=new Thickness(0), LineHeight=23 };
+            if(!String.IsNullOrEmpty(before))paragraph.Inlines.Add(new Run(before) { Foreground=Muted });
+            var selected=new Run(selection) {
+                Foreground=SystemParameters.HighContrast ? (Brush)view.FindResource("Ink") : UserBubbleInk,
+                Background=String.IsNullOrEmpty(before) && String.IsNullOrEmpty(after) ? Brushes.Transparent : Tint,
+                FontWeight=String.IsNullOrEmpty(before) && String.IsNullOrEmpty(after) ? FontWeights.Normal : FontWeights.Medium
+            };
+            paragraph.Inlines.Add(selected);
+            if(!String.IsNullOrEmpty(after))paragraph.Inlines.Add(new Run(after) { Foreground=Muted });
+            var source=new RichTextBox(new FlowDocument(paragraph) { PagePadding=new Thickness(0) }) {
+                IsReadOnly=true, IsReadOnlyCaretVisible=false, FontSize=14, Padding=new Thickness(0),
+                BorderThickness=new Thickness(0), Background=Brushes.Transparent,
+                HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility=ScrollBarVisibility.Disabled
+            };
+            return new Border {
+                Child=source,
+                Background=SystemParameters.HighContrast ? Brushes.Transparent : SourceCardBg,
+                BorderBrush=SystemParameters.HighContrast ? (Brush)view.FindResource("Line") : SourceCardBorder,
+                BorderThickness=new Thickness(1),
+                CornerRadius=new CornerRadius(10),
+                Padding=new Thickness(13,9,13,9),
+                Margin=new Thickness(0,0,0,14)
+            };
         }
         static TextBox Selectable(string text, double size)
         {
@@ -713,33 +760,22 @@ namespace Pisces
             if(Content==null)return;
             paper.Children.Clear();
             if (reading == null) return;
-            if (showSource)
+            if (screenshot != null)
             {
-                if (screenshot != null) paper.Children.Add(new Image { Source = screenshot, Stretch = Stretch.Uniform });
+                if (reading.Result != null && reading.Result.blocks.All(b => b.Positioned))
+                    paper.Children.Add(new BlockPanel(reading.Result.blocks, (double)screenshot.PixelHeight / screenshot.PixelWidth));
                 else
-                {
-                    var paragraph = new Paragraph { Margin = new Thickness(0), LineHeight = 26 };
-                    paragraph.Inlines.Add(new Run(reading.Before) { Foreground = Muted });
-                    var selected = new Run(reading.Selection) { Background = Tint, Foreground = Accent };
-                    paragraph.Inlines.Add(selected);
-                    paragraph.Inlines.Add(new Run(reading.After) { Foreground = Muted });
-                    var source = new RichTextBox(new FlowDocument(paragraph) { PagePadding = new Thickness(0) }) {
-                        IsReadOnly = true, FontSize = 16, Padding = new Thickness(0), BorderThickness = new Thickness(0),
-                        Background = Brushes.Transparent, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
-                    };
-                    paper.Children.Add(source);
-                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(delegate {
-                        if (showSource && source.IsLoaded) selected.BringIntoView();
-                    }));
-                }
+                    paper.Children.Add(new Image { Source = screenshot, Stretch = Stretch.Uniform, Margin = new Thickness(0,0,0,12) });
             }
-            else if (reading.Result != null)
+            else if (!String.IsNullOrWhiteSpace(reading.Selection))
+            {
+                paper.Children.Add(BuildSourceCard(reading.Before, reading.Selection, reading.After));
+            }
+            if (reading.Result != null)
             {
                 var result = reading.Result;
-                if (screenshot != null && result.blocks.All(b => b.Positioned))
-                    paper.Children.Add(new BlockPanel(result.blocks, (double)screenshot.PixelHeight / screenshot.PixelWidth));
-                else TableLayout.Populate(paper, result.Plain, text => Selectable(text, 18));
+                if (screenshot == null || !result.blocks.All(b => b.Positioned))
+                    TableLayout.Populate(paper, result.Plain, text => Selectable(text, 18));
                 if (!String.IsNullOrWhiteSpace(result.expansion))
                     paper.Children.Add(new TextBlock { Text = result.expansion, Foreground = Muted, FontSize = 14,
                         TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,3,0,0) });
@@ -747,17 +783,92 @@ namespace Pisces
                     paper.Children.Add(new TextBlock { Text = reading.SecondLanguage=="en" ? Pronunciation.EnglishDisplay(result.ipa) : result.ipa,
                         Foreground = Muted, Margin = new Thickness(0,3,0,4) });
                 for(int i=1;i+1<reading.History.Count;i+=2)
-                    AppendTurn(new KeyValuePair<string,string>(reading.History[i].Value,reading.History[i+1].Value));
+                    AppendTurn(new KeyValuePair<string,string>(reading.History[i].Value,reading.History[i+1].Value),false,i==1);
             }
             UpdateControls();
         }
-        void AppendTurn(KeyValuePair<string,string> turn,bool reveal=false)
+        static readonly Brush UserBubbleBg=Frozen(Color.FromRgb(241, 238, 248));
+        static readonly Brush UserBubbleInk=Frozen(Color.FromRgb(42, 36, 64));
+
+        List<FrameworkElement> BuildTurnElements(string questionText,string answerText,Brush ink,Brush line,bool first)
         {
-            var parts=new FrameworkElement[] {
-                new Border { BorderThickness = new Thickness(0,1,0,0), BorderBrush = Tint, Margin = new Thickness(0,16,0,10) },
-                new TextBlock { Text = turn.Key, Foreground = Accent, FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap },
-                Selectable(turn.Value, 15) };
-            foreach(var part in parts)
+            var parts=new List<FrameworkElement>();
+            if(first)
+                parts.Add(new Border { BorderThickness = new Thickness(0,1,0,0), BorderBrush = Tint, Margin = new Thickness(0,16,0,16) });
+
+            // User message: right-aligned borderless soft rounded pill (uniform corners)
+            var userText=new TextBox {
+                Text = questionText,
+                IsReadOnly = true,
+                IsTabStop = false,
+                BorderThickness = new Thickness(0),
+                Background = Brushes.Transparent,
+                Foreground = SystemParameters.HighContrast ? ink : UserBubbleInk,
+                FontSize = 14,
+                Padding = new Thickness(0),
+                MinHeight = 0,
+                TextWrapping = TextWrapping.Wrap,
+                Cursor = Cursors.IBeam
+            };
+            var userBubble=new Border {
+                Child = userText,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Background = SystemParameters.HighContrast ? Brushes.Transparent : UserBubbleBg,
+                BorderBrush = SystemParameters.HighContrast ? line : Brushes.Transparent,
+                BorderThickness = new Thickness(SystemParameters.HighContrast ? 1 : 0),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(13,8,13,8),
+                Margin = new Thickness(72, first ? 0 : 18, 0, 12)
+            };
+            parts.Add(userBubble);
+
+            // Assistant message: clean full-width Markdown (no avatar) + subtle icon-only copy button
+            var replyStack=new StackPanel { Margin = new Thickness(0,0,0,2) };
+            replyStack.Children.Add(MarkdownDocument.CreateViewer(answerText, ink, Muted, line));
+
+            var copyBtn=new Button {
+                Content = "\uE8C8",
+                Style = (Style)view.FindResource("Quiet"),
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 13,
+                Foreground = Muted,
+                Width = 26, Height = 26,
+                Padding = new Thickness(0),
+                Focusable = false,
+                IsTabStop = false,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0,4,0,0),
+                Opacity = 0.45,
+                ToolTip = "复制回答"
+            };
+            replyStack.MouseEnter+=delegate { copyBtn.Opacity=0.85; };
+            replyStack.MouseLeave+=delegate { if(!copyBtn.IsMouseOver)copyBtn.Opacity=0.45; };
+            copyBtn.MouseEnter+=delegate { copyBtn.Opacity=1; copyBtn.Foreground=Accent; };
+            copyBtn.MouseLeave+=delegate { copyBtn.Opacity=replyStack.IsMouseOver ? 0.85 : 0.45; if((string)copyBtn.Content=="\uE8C8")copyBtn.Foreground=Muted; };
+            copyBtn.Click+=delegate {
+                CopyText(answerText);
+                copyBtn.Content="\uE73E";
+                copyBtn.Foreground=Accent;
+                copyBtn.Opacity=1;
+                var reset=new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
+                reset.Tick+=delegate {
+                    reset.Stop();
+                    copyBtn.Content="\uE8C8";
+                    copyBtn.Foreground=copyBtn.IsMouseOver ? Accent : Muted;
+                    copyBtn.Opacity=copyBtn.IsMouseOver ? 1 : (replyStack.IsMouseOver ? 0.85 : 0.45);
+                };
+                reset.Start();
+            };
+            replyStack.Children.Add(copyBtn);
+            parts.Add(replyStack);
+            return parts;
+        }
+
+        void AppendTurn(KeyValuePair<string,string> turn,bool reveal=false,bool first=false)
+        {
+            var ink=(Brush)view.FindResource("Ink");
+            var line=(Brush)view.FindResource("Line");
+            foreach(var part in BuildTurnElements(turn.Key,turn.Value,ink,line,first))
             {
                 paper.Children.Add(part);
                 // A fresh answer rises into place instead of appearing all at once.
@@ -774,7 +885,7 @@ namespace Pisces
             UpdateSpeechButton();
             bool done = reading != null && reading.Result != null;
             bool busy = reading!=null && requests.ContainsKey(reading);
-            question.IsEnabled = done && !busy;
+            question.IsEnabled = done;
             Part<Button>("Send").IsEnabled = reading != null && !busy && (!done || !String.IsNullOrWhiteSpace(question.Text));
             Part<Button>("Send").Content = done ? "追问" : "翻译";
             Part<TextBlock>("Placeholder").Visibility = done && question.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -837,6 +948,11 @@ namespace Pisces
             using (var operation = new CancellationTokenSource())
             {
                 requests.Add(current,operation);
+                if(ask!=null && current==reading && question!=null)
+                {
+                    current.Draft="";
+                    question.Clear();
+                }
                 foreach(var popup in WindowsFor(current))
                 {
                     popup.SetRequestBusy(true);
@@ -855,7 +971,11 @@ namespace Pisces
                         string oldWord=current.DictionaryWord;
                         if(speech.Current==current)speech.Stop();
                         current.Result = response.Translation;
-                        if(current.Image==null)RecentStore.Local.Save(RecentTranslation.Text(regenerate?"重新生成":(current.UsageActivity??"划词翻译"),current,current.Result));
+                        if(current.Image==null){
+                            var saved=RecentTranslation.Text(regenerate?"重新生成":(current.UsageActivity??"划词翻译"),current,current.Result,current.RecentId);
+                            current.RecentId=saved.Id;
+                            var _=Task.Run(()=>RecentStore.Local.Save(saved));
+                        }
                         current.Model=profile.Route;
                         current.Result.ModelId=response.Tokens.ModelId;
                         if(oldWord!=current.DictionaryWord)
@@ -875,11 +995,14 @@ namespace Pisces
                         current.History.Add(Reading.Turn("user_input", ask));
                         current.History.Add(Reading.Turn("model_output", reply));
                         current.Draft="";
+                        if(current.Image==null && current.Result!=null){
+                            var saved=RecentTranslation.Text(current.UsageActivity??"划词翻译",current,current.Result,current.RecentId);
+                            current.RecentId=saved.Id;
+                            var _=Task.Run(()=>RecentStore.Local.Save(saved));
+                        }
                         if(current==reading)
                         {
-                            question.Clear();
-                            if (showSource) SetTab(false);
-                            else if(Content!=null)AppendTurn(turn,true);
+                            if(Content!=null)AppendTurn(turn,true,current.History.Count==3);
                             // Wait for the new answer's layout, then glide down to it.
                             var glide=Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(delegate {
                                 if(readerScroll!=null)readerScroll.ToEnd();
@@ -896,6 +1019,11 @@ namespace Pisces
                         ex is System.Net.Http.HttpRequestException ? "无法连接当前 API，请检查网络后重试。" : ex.Message;
                     Report(current,error);
                     if(ask==null)TranslationError(current,error);
+                    else if(current==reading && question!=null && String.IsNullOrWhiteSpace(question.Text))
+                    {
+                        question.Text=ask;
+                        question.CaretIndex=question.Text.Length;
+                    }
                 }
                 finally
                 {
@@ -904,6 +1032,8 @@ namespace Pisces
                     {
                         foreach(var popup in WindowsFor(current))popup.SetRequestBusy(false);
                         UpdateControls();
+                        if(ask!=null && current==reading && IsActive && view!=null && Part<Grid>("Reader").Visibility==Visibility.Visible && !question.IsKeyboardFocused)
+                            question.Focus();
                     }
                 }
             }
@@ -938,6 +1068,7 @@ namespace Pisces
             if(editing)return;
             CloseRecent();
             CloseUsageHistory();
+            CloseStudy();
             editing = true;
             if(draft==null)LoadSettingsDraft();
             Part<Grid>("SettingsPanel").Visibility = Visibility.Visible;
@@ -1025,7 +1156,7 @@ namespace Pisces
             if (!quitting)
             {
                 e.Cancel = true;
-                if(view!=null){CloseRecent();CloseUsageHistory();}
+                if(view!=null){CloseRecent();CloseUsageHistory();CloseStudy();}
                 if (draft!=null) CloseSettings();
                 if(Content!=null)parkedScroll=Part<ScrollViewer>("Scroll").VerticalOffset;
                 Hide();

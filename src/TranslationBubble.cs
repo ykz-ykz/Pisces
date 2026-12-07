@@ -1094,6 +1094,7 @@ namespace Pisces
                     if(!request.IsCompleted && !more) ShowText(word,source.Result.ipa,null,false,notice:"正在生成词条…");
                     var entry=await request;
                     if (lookup!=operation || closing) return;
+                    VocabStore.Local.EnrichFromDictionary(word,entry);
                     if(more)SetExpanded(true);
                     var plain=new StringBuilder().AppendLine(word);
                     string headerIpa=AddDictionaryReadings(source,entry,plain);

@@ -5,10 +5,16 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace Pisces
 {
+    internal sealed class RecentTurn
+    {
+        public string Question {get;set;}
+        public string Answer {get;set;}
+    }
     internal sealed class RecentBlock
     {
         public string Original {get;set;}
@@ -27,8 +33,14 @@ namespace Pisces
         public string Id {get;set;}
         public string FirstLanguage {get;set;}
         public string SecondLanguage {get;set;}
+        public string Direction {get;set;}
+        public string Ipa {get;set;}
+        public string Expansion {get;set;}
+        public string Before {get;set;}
+        public string After {get;set;}
         public int[] CaptureArea {get;set;}
         public RecentBlock[] Blocks {get;set;}
+        public RecentTurn[] Turns {get;set;}
         internal static RecentTranslation Create(string action,string first,string second,RecentBlock[] blocks)
         {
             return new RecentTranslation {Id=DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff",CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N")+"-"+action,
@@ -45,24 +57,39 @@ namespace Pisces
             area.Offset(monitor.Location);record.CaptureArea=RecentBlock.Pixels(area);
             return record;
         }
-        internal static RecentTranslation Text(string action,Reading source,Translation result)
+        internal static RecentTurn[] TurnsFrom(Reading source)
+        {
+            if(source==null || source.History==null || source.History.Count<3)return null;
+            var turns=new List<RecentTurn>();
+            for(int i=1;i+1<source.History.Count;i+=2)
+                turns.Add(new RecentTurn { Question=source.History[i].Value, Answer=source.History[i+1].Value });
+            return turns.Count==0 ? null : turns.ToArray();
+        }
+        internal static RecentTranslation Text(string action,Reading source,Translation result,string existingId=null)
         {
             var position=source.SelectionBounds.HasValue?RecentBlock.Pixels(source.SelectionBounds.Value):
                 source.Anchor.HasValue?new[]{source.Anchor.Value.X,source.Anchor.Value.Y}:null;
-            return Create(action,source.FirstLanguage,source.SecondLanguage,new[]{
+            var record=Create(action,source.FirstLanguage,source.SecondLanguage,new[]{
                 new RecentBlock{Original=source.Selection,Translated=result.Plain,Bounds=position}});
+            if(!String.IsNullOrEmpty(existingId))record.Id=existingId;
+            record.Direction=result.direction;
+            record.Ipa=result.ipa;
+            record.Expansion=result.expansion;
+            record.Before=source.Before;
+            record.After=source.After;
+            record.Turns=TurnsFrom(source);
+            return record;
         }
     }
     internal sealed class RecentChoice
     {
-        readonly Lazy<string> preview;
         public string Id {get;private set;}
         public string Title {get;private set;}
-        public string Preview {get{return preview.Value;}}
-        internal RecentChoice(string id,string title,RecentStore store)
+        public string Preview {get;private set;}
+        public string Meta {get;private set;}
+        internal RecentChoice(string id,string title,string preview,string meta)
         {
-            Id=id;Title=title;
-            preview=new Lazy<string>(()=>store.Preview(id));
+            Id=id;Title=title;Preview=preview;Meta=meta;
         }
         public override string ToString(){return Title;}
     }
@@ -91,21 +118,71 @@ namespace Pisces
             }
             var notify=Changed;if(notify!=null)notify(record.Id);
         }
-        internal RecentChoice[] Choices()
+        internal string[] Ids()
         {
             lock(gate){
                 var ids=new HashSet<string>(unsaved.Keys);
                 if(Directory.Exists(directory))
                     foreach(string f in Directory.EnumerateFiles(directory,"*.json"))ids.Add(Path.GetFileNameWithoutExtension(f));
-                var list=new List<RecentChoice>();
-                foreach(string id in ids.OrderByDescending(s=>s,StringComparer.Ordinal)){
-                    var parts=id.Split(new[]{'-'},3);
-                    DateTime time;
-                    if(parts.Length==3 && TryUtcTime(parts[0],out time))
-                        list.Add(new RecentChoice(id,time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")+"   "+parts[2],this));
-                }
-                return list.ToArray();
+                return ids.Where(IsValidId).OrderByDescending(s=>s,StringComparer.Ordinal).ToArray();
             }
+        }
+        static bool IsValidId(string id)
+        {
+            var parts=id.Split(new[]{'-'},3);
+            DateTime time;
+            return parts.Length==3 && TryUtcTime(parts[0],out time);
+        }
+        internal RecentChoice[] LoadBatch(string[] ids,int offset,int count)
+        {
+            var list=new List<RecentChoice>();
+            int end=Math.Min(ids.Length,offset+count);
+            for(int i=offset;i<end;i++)
+            {
+                var item=LoadChoice(ids[i]);
+                if(item!=null)list.Add(item);
+            }
+            return list.ToArray();
+        }
+        internal RecentChoice LoadChoice(string id)
+        {
+            var parts=id.Split(new[]{'-'},3);
+            DateTime time;
+            if(parts.Length!=3 || !TryUtcTime(parts[0],out time))return null;
+            string title=time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")+"   "+parts[2];
+            string preview="无正文";
+            string meta="";
+            try{
+                bool memoryOnly;
+                var row=Load(id,out memoryOnly);
+                if(row!=null){
+                    if(row.Blocks!=null){
+                        foreach(var block in row.Blocks){
+                            if(block==null)continue;
+                            string text=String.IsNullOrWhiteSpace(block.Original)?block.Translated:block.Original;
+                            if(!String.IsNullOrWhiteSpace(text)){
+                                preview=Compact(text,140);
+                                break;
+                            }
+                        }
+                    }
+                    var tags=new List<string>();
+                    if(!String.IsNullOrWhiteSpace(row.Ipa))
+                        tags.Add(row.SecondLanguage=="en" ? Pronunciation.EnglishDisplay(row.Ipa) : row.Ipa);
+                    else if(row.Blocks!=null && row.Blocks.Length>0 && row.Blocks[0]!=null &&
+                        !String.IsNullOrWhiteSpace(row.Blocks[0].Original) && !String.IsNullOrWhiteSpace(row.Blocks[0].Translated))
+                        tags.Add(Compact(row.Blocks[0].Translated,60));
+                    if(row.Turns!=null && row.Turns.Length>0)
+                        tags.Add(row.Turns.Length+" 轮追问");
+                    meta=String.Join("  ·  ",tags);
+                }
+            }catch(Exception ex){if(!ReadFailure(ex))throw;preview="无法读取正文";}
+            return new RecentChoice(id,title,preview,meta);
+        }
+        static string Compact(string text,int max)
+        {
+            string s=text.Substring(0,Math.Min(max,text.Length));
+            return Regex.Replace(s,@"\s+"," ").Trim();
         }
         static bool TryUtcTime(string stamp,out DateTime time)
         {
@@ -140,22 +217,6 @@ namespace Pisces
         {
             return ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException ||
                 ex is InvalidOperationException || ex is FormatException || ex is OverflowException;
-        }
-        internal string Preview(string id)
-        {
-            try{
-                bool memoryOnly;
-                var row=Load(id,out memoryOnly);
-                if(row!=null && row.Blocks!=null){
-                    foreach(var block in row.Blocks){
-                        if(block==null)continue;
-                        string text=String.IsNullOrWhiteSpace(block.Original)?block.Translated:block.Original;
-                        if(!String.IsNullOrWhiteSpace(text))
-                            return System.Text.RegularExpressions.Regex.Replace(text.Substring(0,Math.Min(160,text.Length)),@"\s+"," ").Trim();
-                    }
-                }
-                return "无正文";
-            }catch(Exception ex){if(!ReadFailure(ex))throw;return "无法读取正文";}
         }
     }
 }

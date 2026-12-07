@@ -47,6 +47,7 @@ namespace Pisces
         internal System.Drawing.Rectangle? SelectionBounds;
         public Gemini.Usage LastUsage;
         internal string UsageActivity;
+        internal string RecentId;
         public string SourcePronunciation;
         internal string[] ContextChoices;
         internal string ResolvedReadingId;

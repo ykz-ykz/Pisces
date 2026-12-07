@@ -463,6 +463,8 @@ namespace Pisces
                     }
                     var result=await request;
                     if(operation.IsCancellationRequested || closing || !expanded || activeSense!=item || reading!=source)return;
+                    if(result!=null && result.Items!=null && result.Items.Length>0)
+                        VocabStore.Local.EnrichExample(word,result.Items[0].Sentence,result.Items[0].Translation);
                     PresentExample(item,()=>RenderSenseExamples(item.Content,result.Items,word));
                     usageLabel=ReferenceEquals(cached,result)
                         ? Gemini.Usage.LocalReuse(result.Tokens==null ? null : result.Tokens.ModelId)

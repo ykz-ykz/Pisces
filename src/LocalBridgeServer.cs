@@ -218,13 +218,14 @@ namespace Pisces
                             return;
                         }
 
-                        string text = req == null || req.text == null ? "" : req.text.Trim();
-                        if (text.Length == 0)
+                        string rawText = req == null || req.text == null ? "" : req.text;
+                        string trimmed = rawText.Trim();
+                        if (trimmed.Length == 0)
                         {
                             await WriteResponse(stream, 400, "Bad Request", "{\"ok\":false,\"error\":\"empty text\"}").ConfigureAwait(false);
                             return;
                         }
-                        if (text.Length > SelectionCapture.MaxSelection)
+                        if (trimmed.Length > SelectionCapture.MaxSelection)
                         {
                             await WriteResponse(stream, 400, "Bad Request", "{\"ok\":false,\"error\":\"text too long\"}").ConfigureAwait(false);
                             return;
@@ -236,7 +237,7 @@ namespace Pisces
                             anchor = new System.Drawing.Point((int)Math.Round(req.anchor.x.Value), (int)Math.Round(req.anchor.y.Value));
                         else if (req.screenX.HasValue && req.screenY.HasValue)
                             anchor = new System.Drawing.Point((int)Math.Round(req.screenX.Value), (int)Math.Round(req.screenY.Value));
-                        onTranslate(text, context, anchor);
+                        onTranslate(rawText, context, anchor);
                         await WriteResponse(stream, 200, "OK", "{\"ok\":true}").ConfigureAwait(false);
                     }
                 }
