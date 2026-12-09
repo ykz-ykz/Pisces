@@ -37,10 +37,11 @@ namespace Pisces
         public string Selection, Before, After, Model, Draft, Status;
         public string FirstLanguage="zh",SecondLanguage="en";
         public IntPtr SourceWindow;
+        internal bool PhraseLookup;
         public bool MatchesText(Reading other)
         {
             return Image == null && other.Image == null && SourceWindow == other.SourceWindow && FamilyGloss==other.FamilyGloss &&
-                Model == other.Model && FirstLanguage==other.FirstLanguage && SecondLanguage==other.SecondLanguage &&
+                Model == other.Model && FirstLanguage==other.FirstLanguage && SecondLanguage==other.SecondLanguage && PhraseLookup==other.PhraseLookup &&
                 Selection == other.Selection && Before == other.Before && After == other.After;
         }
         public System.Drawing.Point? Anchor;
@@ -65,6 +66,8 @@ namespace Pisces
         public Translation Result;
         public DictionaryEntry Entry;
         internal Dictionary<string,SenseExamples> SenseExamples;
+        internal GrammarAnalysis CachedGrammar;
+        internal string GrammarCacheKey;
         public string StudyText
         {
             get
@@ -76,6 +79,17 @@ namespace Pisces
             }
         }
         public string DictionaryWord { get { return Image==null ? LanguageRouting.DictionaryTerm(StudyText,SecondLanguage) : null; } }
+        internal string VocabularyText
+        {
+            get
+            {
+                if(Image!=null)return null;
+                string text=StudyText;
+                if(String.IsNullOrWhiteSpace(text))return null;
+                if(PhraseLookup)return text.Trim();
+                return DictionaryWord ?? (LanguageRouting.ShortTerm(text,SecondLanguage) ? text.Trim() : null);
+            }
+        }
         public readonly List<KeyValuePair<string,string>> History = new List<KeyValuePair<string,string>>();
 
         public string MarkedText() { return Layout.MarkedContext(Before,After); }
@@ -258,7 +272,12 @@ namespace Pisces
         }
 
         static string IpaName(Reading source) { return source.SecondLanguage=="en" ? "US IPA" : "IPA"; }
-        static string Rule(Reading reading) { return reading.FirstLanguage+"→"+reading.SecondLanguage+", all others→"+reading.FirstLanguage; }
+        static string Rule(Reading reading)
+        {
+            return reading.PhraseLookup
+                ? reading.SecondLanguage+"→"+reading.FirstLanguage+". The selection is a glossary expression. Treat placeholders and ellipses as part of the pattern and give its concise meaning"
+                : reading.FirstLanguage+"→"+reading.SecondLanguage+", all others→"+reading.FirstLanguage;
+        }
 
         // Single words already have an IPA field. Ask for sparse sentence hints only where applicable.
         internal static bool NeedsReadings(Reading r)

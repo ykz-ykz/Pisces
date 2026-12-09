@@ -15,7 +15,7 @@ namespace Pisces
         static readonly Regex HeadingLine = new Regex(@"^(#{1,4})\s+(.+?)\s*#*\s*$", RegexOptions.Compiled);
         static readonly Regex BulletLine = new Regex(@"^\s*[-*•]\s+(.+)$", RegexOptions.Compiled);
         static readonly Regex OrderedLine = new Regex(@"^\s*(\d+)[.)]\s+(.+)$", RegexOptions.Compiled);
-        static readonly Regex InlineToken = new Regex(@"(`[^`\r\n]+`|\*\*[^*\r\n]+?\*\*|__[^_\r\n]+?__|~~[^~\r\n]+?~~|\*[^*\r\n]+?\*)", RegexOptions.Compiled);
+        static readonly Regex InlineToken = new Regex(@"(`[^`\r\n]+`|\*\*\*[^*\r\n]+?\*\*\*|\*\*[^*\r\n]+?\*\*|__[^_\r\n]+?__|~~[^~\r\n]+?~~|\*[^*\r\n]+?\*)", RegexOptions.Compiled);
 
         static bool IsRuleLine(string s)
         {
@@ -261,51 +261,63 @@ namespace Pisces
             return doc;
         }
 
-        static void AddInlines(InlineCollection target, string text, Brush ink)
+        static int InlineDelimiterLength(string token)
         {
+            if (token.StartsWith("***", StringComparison.Ordinal)) return 3;
+            if (token.StartsWith("**", StringComparison.Ordinal) || token.StartsWith("__", StringComparison.Ordinal) ||
+                token.StartsWith("~~", StringComparison.Ordinal)) return 2;
+            return 1;
+        }
+
+        internal static string InlineText(string text)
+        {
+            return InlineToken.Replace(text ?? "", match => {
+                int delimiter = InlineDelimiterLength(match.Value);
+                return match.Value.Substring(delimiter, match.Length - delimiter * 2);
+            });
+        }
+
+        internal static void AddInlines(InlineCollection target, string text, Brush ink, Action<InlineCollection,string> addText = null)
+        {
+            if (String.IsNullOrEmpty(text)) return;
+            Action<InlineCollection,string> append = addText ?? ((inlines, value) => inlines.Add(new Run(value)));
             int pos = 0;
             foreach (Match m in InlineToken.Matches(text))
             {
                 if (m.Index > pos)
-                    target.Add(new Run(text.Substring(pos, m.Index - pos)));
+                    append(target, text.Substring(pos, m.Index - pos));
                 string tok = m.Value;
-                if (tok.StartsWith("`", StringComparison.Ordinal) && tok.Length > 2)
+                int delimiter = InlineDelimiterLength(tok);
+                string value = tok.Substring(delimiter, tok.Length - delimiter * 2);
+                Span span;
+                if (tok[0] == '`')
                 {
-                    var code = new Run(" " + tok.Substring(1, tok.Length - 2) + " ")
+                    span = new Span
                     {
                         FontFamily = MonoFont,
                         FontSize = 13.5,
                         Foreground = SystemParameters.HighContrast ? ink : CodeInk,
                         Background = SystemParameters.HighContrast ? Brushes.Transparent : CodeBg
                     };
-                    target.Add(code);
+                    if (addText == null) value = " " + value + " ";
                 }
-                else if ((tok.StartsWith("**", StringComparison.Ordinal) || tok.StartsWith("__", StringComparison.Ordinal)) && tok.Length > 4)
+                else if (tok[0] == '~')
                 {
-                    var b = new Bold { FontWeight = FontWeights.SemiBold };
-                    AddInlines(b.Inlines, tok.Substring(2, tok.Length - 4), ink);
-                    target.Add(b);
+                    span = new Span { TextDecorations = TextDecorations.Strikethrough };
                 }
-                else if (tok.StartsWith("~~", StringComparison.Ordinal) && tok.Length > 4)
+                else if (delimiter >= 2)
                 {
-                    var s = new Span { TextDecorations = TextDecorations.Strikethrough };
-                    AddInlines(s.Inlines, tok.Substring(2, tok.Length - 4), ink);
-                    target.Add(s);
+                    span = new Bold { FontWeight = FontWeights.SemiBold };
+                    if (delimiter == 3) span.FontStyle = FontStyles.Italic;
                 }
-                else if (tok.StartsWith("*", StringComparison.Ordinal) && tok.Length > 2)
-                {
-                    var it = new Italic();
-                    AddInlines(it.Inlines, tok.Substring(1, tok.Length - 2), ink);
-                    target.Add(it);
-                }
-                else
-                {
-                    target.Add(new Run(tok));
-                }
+                else span = new Italic();
+                if (tok[0] == '`') append(span.Inlines, value);
+                else AddInlines(span.Inlines, value, ink, addText);
+                target.Add(span);
                 pos = m.Index + m.Length;
             }
             if (pos < text.Length)
-                target.Add(new Run(text.Substring(pos)));
+                append(target, text.Substring(pos));
         }
     }
 }

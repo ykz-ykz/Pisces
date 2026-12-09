@@ -26,6 +26,8 @@ namespace Pisces
         [DllImport("user32.dll")] static extern bool UpdateWindow(IntPtr hwnd);
         static readonly object filterGate=new object();
         static readonly HashSet<IntPtr> excludedWindows=new HashSet<IntPtr>();
+        static readonly Dictionary<IntPtr,bool> duplicateExclusions=new Dictionary<IntPtr,bool>();
+        static readonly Dictionary<IntPtr,bool> primaryWindows=new Dictionary<IntPtr,bool>();
         static volatile int filterVersion;
         // All samplers acquire and release the native runtime on GlassCaptureThread.
         static int runtimeUsers;
@@ -38,21 +40,42 @@ namespace Pisces
         int[] pixels;
 
 
-        internal static void RegisterPopup(IntPtr hwnd)
+        internal static void RegisterPopup(IntPtr hwnd,bool trackDuplication=true)
         {
             lock(filterGate)if(hwnd!=IntPtr.Zero && excludedWindows.Add(hwnd))filterVersion++;
-            if(DesktopDuplication.Supported)DesktopDuplication.Exclude(hwnd,GlassQuality.Duplication);
+            if(trackDuplication)UpdatePopupMonitor(hwnd,true);
+        }
+        internal static void UpdatePopupMonitor(IntPtr hwnd,bool primary)
+        {
+            if(hwnd==IntPtr.Zero || !DesktopDuplication.Supported)return;
+            lock(filterGate)
+            {
+                if(!excludedWindows.Contains(hwnd))return;
+                primaryWindows[hwnd]=primary;
+                ApplyDuplicationExclusion(hwnd,primary);
+            }
+        }
+        static void ApplyDuplicationExclusion(IntPtr hwnd,bool primary)
+        {
+            bool exclude=GlassQuality.DuplicateDisplay(primary), previous;
+            if(duplicateExclusions.TryGetValue(hwnd,out previous) && previous==exclude)return;
+            DesktopDuplication.Exclude(hwnd,exclude);
+            duplicateExclusions[hwnd]=exclude;
         }
         internal static void RefreshDuplicationExclusion()
         {
             if(!DesktopDuplication.Supported)return;
-            int version;
-            bool excluded=GlassQuality.Duplication;
-            foreach(var hwnd in Exclusions(out version))DesktopDuplication.Exclude(hwnd,excluded);
+            lock(filterGate)
+                foreach(var window in primaryWindows)ApplyDuplicationExclusion(window.Key,window.Value);
         }
         internal static void UnregisterPopup(IntPtr hwnd)
         {
-            lock(filterGate)if(excludedWindows.Remove(hwnd))filterVersion++;
+            lock(filterGate)
+            {
+                if(excludedWindows.Remove(hwnd))filterVersion++;
+                duplicateExclusions.Remove(hwnd);
+                primaryWindows.Remove(hwnd);
+            }
         }
         static IntPtr[] Exclusions(out int version)
         {
@@ -86,7 +109,7 @@ namespace Pisces
                 // Non-activating, transparent tool window; never receives mouse input.
                 host = CreateWindowEx(0x080800A8, "Static", "", 0x80000000, 0,0,1,1,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
                 if (host == IntPtr.Zero || !SetLayeredWindowAttributes(host,0,0,2)) return;
-                RegisterPopup(host);
+                RegisterPopup(host,false);
                 magnifier = CreateWindowEx(0,"Magnifier","",0x50000000,0,0,1,1,host,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
                 ready = magnifier != IntPtr.Zero && MagSetImageScalingCallback(magnifier,copy);
             }

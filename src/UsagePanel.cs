@@ -97,8 +97,15 @@ namespace Pisces
             } finally {updatingMonths=false;}
             Part<TextBlock>("TodayTranslations").Text=data.TranslationsToday.HasValue?data.TranslationsToday.Value.ToString("N0"):"—";
             Part<TextBlock>("PeriodRequests").Text=data.Total.Requests.ToString("N0");
-            Part<TextBlock>("PeriodTokens").Text=data.Total.Value(true).HasValue?data.Total.Tokens.ToString("N0"):"—";
-            Part<TextBlock>("TokenCaption").Text=data.Total.Missing>0?"已知 Token":"Token 用量";
+            var tokens=Part<TextBlock>("PeriodTokens");
+            var caption=Part<TextBlock>("TokenCaption");
+            tokens.Text=data.Total.Value(true).HasValue?data.Total.Tokens.ToString("N0"):"—";
+            caption.Text=data.Total.Missing>0?"已知 Token":"Token 用量";
+            string coverage=data.Total.Missing>0
+                ? data.Total.Missing.ToString("N0")+" 次请求缺少可统计的 Token 总量"
+                : null;
+            tokens.ToolTip=coverage==null?tokens.Text:tokens.Text+" · "+coverage;
+            caption.ToolTip=coverage;
             Part<TextBlock>("UsageWarning").Text=data.Warning;
             Part<TextBlock>("UsageWarning").Visibility=String.IsNullOrEmpty(data.Warning)?Visibility.Collapsed:Visibility.Visible;
             Part<TextBlock>("ModelEmpty").Visibility=data.Models.Length==0?Visibility.Visible:Visibility.Collapsed;

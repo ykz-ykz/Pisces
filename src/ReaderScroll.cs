@@ -81,7 +81,11 @@ namespace Pisces
         // Glide to the end with the same easing as wheel scrolling, e.g. after a new answer arrives.
         internal void ToEnd()
         {
-            double end=viewer.ScrollableHeight;
+            ToOffset(viewer.ScrollableHeight);
+        }
+        internal void ToOffset(double offset)
+        {
+            double end=Math.Max(0,Math.Min(offset,viewer.ScrollableHeight));
             if(!SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast || !viewer.IsVisible){Stop();viewer.ScrollToVerticalOffset(end);return;}
             if(!running)position=viewer.VerticalOffset;
             target=end;

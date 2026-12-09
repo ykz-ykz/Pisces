@@ -54,14 +54,23 @@ namespace Pisces
 
         internal int LearnedCount()
         {
-            if (Progress == null) return 0;
-            return Progress.Values.Count(v => v != null && (v.ReviewCount > 0 || v.Mastered));
+            return CountBookProgress(v => v.ReviewCount > 0 || v.Mastered);
         }
 
         internal int MasteredCount()
         {
-            if (Progress == null) return 0;
-            return Progress.Values.Count(v => v != null && v.Mastered);
+            return CountBookProgress(v => v.Mastered);
+        }
+
+        int CountBookProgress(Func<VocabEntry, bool> matches)
+        {
+            if (Words == null || Progress == null) return 0;
+            return Words.Where(word => word != null && !String.IsNullOrEmpty(word.Key))
+                .Select(word => word.Key).Distinct(StringComparer.Ordinal)
+                .Count(key => {
+                    VocabEntry entry;
+                    return Progress.TryGetValue(key, out entry) && entry != null && matches(entry);
+                });
         }
 
         internal int DueCount(long now, Func<string, bool> isStarred)

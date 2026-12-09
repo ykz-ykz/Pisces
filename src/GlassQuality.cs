@@ -37,7 +37,8 @@ namespace Pisces
         static volatile bool viewerRunning;
         // Remote desktop tools and many recorders read the screen through Desktop
         // Duplication. A window excluded from it is invisible to anyone watching through
-        // them, so the fast path stays off while such a tool runs (or when asked to).
+        // them, so automatic capture prefers magnification on the primary display
+        // while a sharing tool runs. Secondary displays are handled separately.
         internal static bool Duplication
         {
             get
@@ -47,6 +48,14 @@ namespace Pisces
                     (chosen==CaptureMode.Fast || !viewerRunning) &&
                     !File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"glass-magnifier.on"));
             }
+        }
+        internal static bool DuplicateDisplay(bool primary)
+        {
+            if(Duplication)return true;
+            // Magnification cannot supply the desktop image on some secondary outputs.
+            return !primary && DesktopDuplication.Supported && mode!=GlassMode.Off &&
+                (CaptureMode)captureMode==CaptureMode.Auto &&
+                !File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"glass-magnifier.on"));
         }
         static readonly string[] Viewers={"rustdesk","anydesk","teamviewer","teamviewer_service","todesk","todesk_service",
             "sunloginclient","awesun","parsecd","sunshine","obs64","obs32","obs","bdcam","bandicam","streamlabs obs",
@@ -89,10 +98,9 @@ namespace Pisces
             if(!Enum.IsDefined(typeof(GlassMode),next))next=GlassMode.Auto;
             if(!Enum.IsDefined(typeof(CaptureMode),capture))capture=CaptureMode.Auto;
             if(next!=mode)slowDrag=false;
-            bool before=Duplication;
             mode=next;
             captureMode=(int)capture;
-            if(before!=Duplication)BackdropSampler.RefreshDuplicationExclusion();
+            BackdropSampler.RefreshDuplicationExclusion();
         }
         static void Note(string line){GlassStats.Note(line);}
         internal static void Report(GlassStats.Drag drag)

@@ -92,7 +92,6 @@ namespace Pisces
             try {data.TranslationsToday=RecentStore.Local.CountForDay(now);}
             catch(System.IO.IOException){data.AddWarning("暂时无法读取今日翻译次数。");}
             catch(UnauthorizedAccessException){data.AddWarning("暂时无法读取今日翻译次数。");}
-            if(data.Total.Missing>0)data.AddWarning(data.Total.Missing+" 次请求未返回总量，Token 仅合计已知值。");
             return data;
         }
         void AddWarning(string text){Warning=String.IsNullOrEmpty(Warning)?text:Warning+" "+text;}

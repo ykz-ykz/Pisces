@@ -155,16 +155,19 @@ namespace Pisces
                 };
                 actionMenu.Opened+=delegate {
                     var source=PresentationSource.FromVisual(actionBody) as HwndSource;
-                    if(source==null)return;
-                    InputManager.Current.PreProcessInput+=DismissFromAnchor;
-                    ComponentDispatcher.ThreadFilterMessage+=ReferenceMouseMessage;
                     actionMenu.PopupAnimation=motion ? PopupAnimation.Fade : PopupAnimation.None;
-                    actionHandle=source.Handle;
-                    source.AddHook(MenuWindowMessage);
-                    body.LayoutUpdated+=UpdateMenuAnchor;
-                    LocationChanged+=UpdateMenuAnchor;
-                    UpdateMenuAnchor(null,EventArgs.Empty);
-                    StartActionGlass();
+                    if(source!=null)
+                    {
+                        InputManager.Current.PreProcessInput+=DismissFromAnchor;
+                        ComponentDispatcher.ThreadFilterMessage+=ReferenceMouseMessage;
+                        actionHandle=source.Handle;
+                        source.AddHook(MenuWindowMessage);
+                        body.LayoutUpdated+=UpdateMenuAnchor;
+                        LocationChanged+=UpdateMenuAnchor;
+                        UpdateMenuAnchor(null,EventArgs.Empty);
+                        StartActionGlass();
+                    }
+                    RevealActions();
                     if(practicePhase==PracticePhase.Preparing)BeginStartupRing();
                     if(keyboardNavigation)tools.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
                     UpdateMenuActions();
@@ -176,7 +179,10 @@ namespace Pisces
             ReleaseActionWindow();
             actionMenu.PopupAnimation=PopupAnimation.None;
             UpdateMenuActions();
-            if(!transparency){actionFinish.SetOpaqueMaterial(systemTone);SetActionInk(systemTone);}
+            // A missed desktop frame must never hide the controls or block input.
+            double tone=inkTone<0 ? systemTone : inkTone;
+            actionFinish.SetOpaqueMaterial(tone);
+            SetActionInk(tone);
             actionMenu.IsOpen=true;
         }
         void SetActionInk(double tone)
@@ -187,8 +193,8 @@ namespace Pisces
         void StartActionGlass()
         {
             BackdropSampler.RegisterPopup(actionHandle);
-            if(!transparency){RevealActions();return;}
-            actionGlass=new GlassRenderer(motion,RefreshActionGlass,PresentActionGlass);
+            if(!transparency)return;
+            actionGlass=new GlassRenderer(motion && !GlassQuality.Light,RefreshActionGlass,PresentActionGlass);
             if(actionFrames==null)
             {
                 actionFrames=new DispatcherTimer(DispatcherPriority.Input);
@@ -229,11 +235,10 @@ namespace Pisces
             SetActionInk(lens.Tone);
             var interval=lens.Tone==(lens.Dark ? 1 : 0) && now-actionLastChange>Stopwatch.Frequency/8 ? IdleInterval : ActiveInterval;
             if(actionFrames.Interval!=interval)actionFrames.Interval=interval;
-            RevealActions();
         }
         void RevealActions()
         {
-            if(actionRevealed || actionBounds.IsEmpty || !actionMenu.IsOpen)return;
+            if(actionRevealed || !actionMenu.IsOpen)return;
             actionRevealed=true;
             actionFinish.StartGlint();
             actionBody.Opacity=1;
@@ -302,12 +307,15 @@ namespace Pisces
             InputManager.Current.PreProcessInput-=DismissFromAnchor;
             ComponentDispatcher.ThreadFilterMessage-=ReferenceMouseMessage;
             referencePressed=false;
-            if(actionHandle==IntPtr.Zero)return;
+            if(actionBody==null)return;
             compactPracticeAnchor=Drawing.Rectangle.Empty;
             body.LayoutUpdated-=UpdateMenuAnchor;
             LocationChanged-=UpdateMenuAnchor;
-            var source=HwndSource.FromHwnd(actionHandle);
-            if(source!=null && !source.IsDisposed)source.RemoveHook(MenuWindowMessage);
+            if(actionHandle!=IntPtr.Zero)
+            {
+                var source=HwndSource.FromHwnd(actionHandle);
+                if(source!=null && !source.IsDisposed)source.RemoveHook(MenuWindowMessage);
+            }
             StopActionGlass();
         }
         void StopActionGlass()
@@ -338,7 +346,7 @@ namespace Pisces
         }
         bool CanStarWord()
         {
-            return reading!=null && reading.Result!=null && !String.IsNullOrWhiteSpace(reading.DictionaryWord);
+            return reading!=null && reading.VocabularyText!=null;
         }
         void UpdateStarButton()
         {
@@ -346,7 +354,7 @@ namespace Pisces
             bool allowed=CanStarWord();
             starAction.Visibility=allowed ? Visibility.Visible : Visibility.Collapsed;
             if(!allowed)return;
-            bool starred=VocabStore.Local.Contains(reading.DictionaryWord);
+            bool starred=VocabStore.Local.Contains(reading.VocabularyText);
             if(starred)
             {
                 var brush=SystemParameters.HighContrast ? SystemColors.HighlightBrush : StarGold;
@@ -471,7 +479,7 @@ namespace Pisces
             int dx=(int)(pos.X-Math.Round(top.X)),dy=(int)(pos.Y-Math.Round(top.Y));
             if((dx!=0 || dy!=0) && !Native.SetWindowPos(actionHandle,IntPtr.Zero,window.Left+dx,window.Top+dy,0,0,0x215))return;
             actionBounds=new Drawing.Rectangle((int)pos.X,(int)pos.Y,(int)size.Width,(int)size.Height);
-            if(!transparency)RevealActions();
+            BackdropSampler.UpdatePopupMonitor(actionHandle,Forms.Screen.FromRectangle(actionBounds).Primary);
         }
         internal static Point ActionMenuPosition(Drawing.Rectangle face,Drawing.Rectangle area,Drawing.Rectangle[] others,
             double center,Size menu,double gap)

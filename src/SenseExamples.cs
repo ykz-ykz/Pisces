@@ -497,11 +497,11 @@ namespace Pisces
                 sentence.LineHeight=19;
                 if(i>0)sentence.Margin=new Thickness(0,6,0,0);
                 var textSpan=new Span();
-                AddBoldTargetRuns(textSpan.Inlines,ex.Sentence,word);
+                AddBoldTargetRuns(textSpan.Inlines,ex.Sentence,word,sentence.Foreground);
                 sentence.Inlines.Add(textSpan);
                 var words=WrapWords(sentence);
                 words.SelectableText=textSpan;
-                string spoken=StripBoldMarkers(ex.Sentence).Trim();
+                string spoken=MarkdownDocument.InlineText(ex.Sentence).Trim();
                 if(source!=null && spoken.Length>0)
                 {
                     var exReading=new Reading {
@@ -529,8 +529,8 @@ namespace Pisces
                 }
                 hostPanel.Children.Add(words);
                 var trans=Label(12.5);
-                trans.Text=ex.Translation;
                 trans.Foreground=phonetic.Foreground;
+                MarkdownDocument.AddInlines(trans.Inlines,ex.Translation,trans.Foreground);
                 trans.LineHeight=18;
                 trans.Margin=new Thickness(0,1,0,0);
                 hostPanel.Children.Add(trans);
@@ -538,24 +538,12 @@ namespace Pisces
             UpdateExampleSpeakers();
         }
 
-        static string StripBoldMarkers(string sentence)
+        static void AddBoldTargetRuns(InlineCollection target,string sentence,string word,Brush ink)
         {
-            return Regex.Replace(sentence ?? "",@"\*\*([^*]+)\*\*","$1");
-        }
-
-        static void AddBoldTargetRuns(InlineCollection target,string sentence,string word)
-        {
-            var matches=Regex.Matches(sentence,@"\*\*([^*]+)\*\*");
-            if(matches.Count>0)
+            if (String.IsNullOrEmpty(sentence)) return;
+            if (MarkdownDocument.InlineText(sentence) != sentence)
             {
-                int at=0;
-                foreach(Match m in matches)
-                {
-                    if(m.Index>at)target.Add(new Run(sentence.Substring(at,m.Index-at)));
-                    target.Add(new Run(m.Groups[1].Value){FontWeight=FontWeights.SemiBold});
-                    at=m.Index+m.Length;
-                }
-                if(at<sentence.Length)target.Add(new Run(sentence.Substring(at)));
+                MarkdownDocument.AddInlines(target,sentence,ink);
                 return;
             }
             if(!String.IsNullOrEmpty(word))

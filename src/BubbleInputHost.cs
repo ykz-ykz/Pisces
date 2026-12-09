@@ -281,7 +281,15 @@ namespace Pisces
                 if(batch!=IntPtr.Zero)
                 {
                     movingPair=true;
-                    try { if(EndDeferWindowPos(batch)){lastBounds=next;return;} }
+                    try
+                    {
+                        if(EndDeferWindowPos(batch))
+                        {
+                            lastBounds=next;
+                            BackdropSampler.UpdatePopupMonitor(displayHandle,System.Windows.Forms.Screen.FromRectangle(next).Primary);
+                            return;
+                        }
+                    }
                     finally { movingPair=false; }
                 }
             }
@@ -350,6 +358,7 @@ namespace Pisces
                 shown=visible;
                 Native.SetWindowPos(display.Handle,IntPtr.Zero,bounds.X,bounds.Y,bounds.Width,bounds.Height,
                     0x214u | (visible ? 0x40u : 0x80u)); // no activate, z-order or owner reordering
+                if(visible)BackdropSampler.UpdatePopupMonitor(displayHandle,System.Windows.Forms.Screen.FromRectangle(bounds).Primary);
             }
             if(!visible || display==null || display.IsDisposed || owner.IsDisposed)return;
             ownerTarget=owner.CompositionTarget;

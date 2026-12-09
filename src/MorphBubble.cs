@@ -18,6 +18,7 @@ namespace Pisces
     internal sealed partial class TranslationBubble
     {
         MorphSection morphPanel;
+        Action focusedMorphLinkInk;
         CancellationTokenSource morphRequest;
         internal Func<string,CancellationToken,Task<MorphLesson>> GenerateMorph;
         internal AutoMorphMode AutoMorph;
@@ -44,9 +45,14 @@ namespace Pisces
             var link=new Button {Content=caption,Template=morphButton,ToolTip=name,Cursor=Cursors.Hand,
                 Padding=new Thickness(1,3,7,3),HorizontalAlignment=HorizontalAlignment.Left};
             AutomationProperties.SetName(link,name);
-            Action ink=()=>caption.TextDecorations=link.IsMouseOver || link.IsKeyboardFocused ? TextDecorations.Underline : null;
+            Action ink=()=>caption.TextDecorations=link.IsMouseOver || (keyboardNavigation && link.IsKeyboardFocused)
+                ? TextDecorations.Underline : null;
             link.MouseEnter+=delegate{ink();};link.MouseLeave+=delegate{ink();};
-            link.IsKeyboardFocusedChanged+=delegate{ink();};
+            link.IsKeyboardFocusedChanged+=delegate{
+                if(link.IsKeyboardFocused)focusedMorphLinkInk=ink;
+                else if(focusedMorphLinkInk==ink)focusedMorphLinkInk=null;
+                ink();
+            };
             link.Click+=delegate{click();};
             return link;
         }

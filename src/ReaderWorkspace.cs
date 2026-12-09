@@ -202,10 +202,27 @@ namespace Pisces
         void FitWorkspace(double width)
         {
             bool compact=width<715;
-            Part<Border>("Sidebar").Width=compact ? 62 : 164;
+            FitStudySidebar(width, false);
             Part<TextBlock>("BrandText").Visibility=compact ? Visibility.Collapsed : Visibility.Visible;
             Part<Grid>("Workspace").Margin=width<530 ? new Thickness(12,12,10,10) : new Thickness(26,20,22,14);
             UpdateStudyBadge();
+        }
+
+        void FitStudySidebar(double width, bool animate)
+        {
+            var sidebar = Part<Border>("Sidebar");
+            bool focused = StudyFocusLayout;
+            double target = focused ? 0 : width < 715 ? 62 : 164;
+            if ((double)sidebar.GetAnimationBaseValue(WidthProperty) != target)
+            {
+                double from = sidebar.Width;
+                sidebar.Width = target;
+                sidebar.BeginAnimation(WidthProperty, animate ? Transition(from, target, 265) : null);
+                Fade(sidebar, focused ? 0 : 1, animate);
+            }
+            sidebar.IsHitTestVisible = !focused;
+            KeyboardNavigation.SetTabNavigation(sidebar, focused ? KeyboardNavigationMode.None : KeyboardNavigationMode.Continue);
+            KeyboardNavigation.SetDirectionalNavigation(sidebar, focused ? KeyboardNavigationMode.None : KeyboardNavigationMode.Continue);
         }
 
         void UpdateWorkspace()

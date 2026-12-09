@@ -61,6 +61,7 @@ namespace Pisces
         }
         internal void Present(WriteableBitmap image,int width,int height,double tone)
         {
+            if(underGlow.Visibility!=Visibility.Visible)underGlow.Visibility=Visibility.Visible;
             var brush=Surface.Material as ImageBrush;
             if(brush==null || brush.ImageSource!=image)
             {

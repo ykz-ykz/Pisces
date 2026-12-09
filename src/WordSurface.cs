@@ -22,6 +22,7 @@ namespace Pisces
         internal Inline SelectableText { get; set; }
         readonly Func<bool> available;
         readonly Action<Reading> open;
+        readonly bool matchRunInk,lookupPhrase;
         readonly DispatcherTimer scrollTimer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(35) };
         internal const int HoverMilliseconds=200;
         static readonly TimeSpan hoverDelay=TimeSpan.FromMilliseconds(HoverMilliseconds);
@@ -37,9 +38,10 @@ namespace Pisces
             return started!=0 && Stopwatch.GetTimestamp()-started>=Stopwatch.Frequency*HoverMilliseconds/1000;
         }
 
-        internal WordSurface(TextBlock text,Func<bool> available,Action<Reading> open)
+        internal WordSurface(TextBlock text,Func<bool> available,Action<Reading> open,bool matchRunInk=false,bool lookupPhrase=false)
         {
-            Text=text;this.available=available;this.open=open;
+            Text=text;this.available=available;this.open=open;this.matchRunInk=matchRunInk;
+            this.lookupPhrase=lookupPhrase;
             TextOptions.SetTextRenderingMode(text,TextRenderingMode.Grayscale);
             Margin=text.Margin;text.Margin=new Thickness();
             HorizontalAlignment=text.HorizontalAlignment;
@@ -123,14 +125,21 @@ namespace Pisces
         }
         Reading Context(TextRange range)
         {
+            if(lookupPhrase && IsCompletePhrase(range))
+                return new Reading { Before="", Selection=PlainText(range), After="", PhraseLookup=true };
             var left=range.Start.GetPositionAtOffset(-SelectionCapture.MaxContext) ?? Text.ContentStart;
             var right=range.End.GetPositionAtOffset(SelectionCapture.MaxContext) ?? Text.ContentEnd;
             return new Reading { Before=PlainText(new TextRange(TextBoundary(left),range.Start)), Selection=PlainText(range),
                 After=PlainText(new TextRange(range.End,TextBoundary(right))) };
         }
+        bool IsCompletePhrase(TextRange range)
+        {
+            return range.Start.CompareTo(SelectableText.ContentStart)==0 && range.End.CompareTo(SelectableText.ContentEnd)==0;
+        }
         TextRange Word(TextRange cell)
         {
             if(cell==null)return null;
+            if(lookupPhrase)return new TextRange(SelectableText.ContentStart,SelectableText.ContentEnd);
             // WPF normalizes a range around an inline UI element to adjacent run boundaries.
             if(SelectableText is Span && cell.Text!=PlainText(cell))return cell;
             if(cell.Text=="'" || cell.Text=="’")
@@ -194,14 +203,27 @@ namespace Pisces
             if(!selecting)Cursor=range!=null ? Cursors.Hand : null;
             var outgoing=current;current=previous;previous=outgoing;
             previous.Fade(false,immediate);current.Range=range;
+            if(matchRunInk && range!=null)
+            {
+                var firstCharacterEnd=range.Start.GetNextInsertionPosition(LogicalDirection.Forward);
+                var inkRange=firstCharacterEnd!=null && firstCharacterEnd.CompareTo(range.End)<0
+                    ? new TextRange(range.Start,firstCharacterEnd) : range;
+                current.SetInk(inkRange.GetPropertyValue(TextElement.ForegroundProperty) as SolidColorBrush);
+            }
             current.Fade(range!=null,immediate);
         }
         void Hover(TextRange hit)
         {
-            var target=Contains(pinned,hit) ? pinned : Contains(candidate,hit) ? candidate : Word(hit);
+            var target=lookupPhrase ? Word(hit) : Contains(pinned,hit) ? pinned : Contains(candidate,hit) ? candidate : Word(hit);
             if(!selecting)Cursor=target!=null && Same(target,shown) ? Cursors.Hand : null;
             if(Same(candidate,target))return;
             CancelHover();
+            if(lookupPhrase)
+            {
+                candidate=target;
+                Show(target,target!=null);
+                return;
+            }
             Show(null,false);
             if(target==null)return;
             // Re-entering a fading word starts a fresh dwell without reviving the old glow.
@@ -236,14 +258,15 @@ namespace Pisces
             var hit=Hit(point);
             Hover(hit);
             if(hit==null)return PressResult.Background;
-            if(!Contains(candidate,hit) || !HoverReady(since))
+            if(!Contains(candidate,hit) || (!lookupPhrase && !HoverReady(since)))
             {
                 CancelHover();
                 return PressResult.DragWindow;
             }
-            hoverTimer.Stop();Show(candidate,false);
+            var target=candidate;
+            hoverTimer.Stop();Show(target,false);
             if(!CaptureMouse())return PressResult.DragWindow;
-            clickTarget=candidate;
+            clickTarget=target;
             pressedChar=hit;down=point;selecting=false;
             if(!Contains(pinned,hit)){pinned=null;InvalidateVisual();}
             return PressResult.SelectText;
@@ -266,6 +289,11 @@ namespace Pisces
                 if(scroller!=null && scroller.ScrollableHeight>0)scrollTimer.Start();
             }
             e.Handled=true;
+        }
+        protected override void OnMouseEnter(MouseEventArgs e)
+        {
+            base.OnMouseEnter(e);
+            if(lookupPhrase && available() && Mouse.Captured==null)Hover(Hit(e.GetPosition(Text)));
         }
         void SelectTo(Point point)
         {
@@ -339,7 +367,7 @@ namespace Pisces
             });
             dc.Pop();
         }
-        static void EachLine(TextRange range,Action<Rect> draw)
+        internal static void EachLine(TextRange range,Action<Rect> draw)
         {
             TextPointer start=range.Start;
             while(start.CompareTo(range.End)<0)
@@ -356,21 +384,35 @@ namespace Pisces
         internal sealed class Highlight : Decorator
         {
             readonly GlyphBloom bloom;
+            readonly TextBlock text;
+            readonly DropShadowEffect glow;
+            SolidColorBrush overrideInk;
             internal TextRange Range
             {
                 get { return bloom.Range; }
                 set { bloom.Range=value;bloom.InvalidateVisual(); }
             }
-            internal Highlight(TextBlock text)
+            internal Highlight(TextBlock text, SolidColorBrush ink = null)
             {
+                this.text=text;
                 IsHitTestVisible=false;Opacity=0;
                 Child=bloom=new GlyphBloom(text);
                 if(!SystemParameters.HighContrast)
                 {
-                    var glow=new DropShadowEffect { ShadowDepth=0,BlurRadius=Math.Max(12,Math.Min(23,text.FontSize*.98)),Opacity=1 };
-                    BindingOperations.SetBinding(glow,DropShadowEffect.ColorProperty,new Binding("Foreground.Color"){Source=text});
+                    glow=new DropShadowEffect { ShadowDepth=0,BlurRadius=Math.Max(12,Math.Min(23,text.FontSize*.98)),Opacity=1 };
+                    BindInk(ink);
                     Effect=glow;
                 }
+            }
+            internal void SetInk(SolidColorBrush ink)
+            {
+                if(glow!=null && overrideInk!=ink)BindInk(ink);
+            }
+            void BindInk(SolidColorBrush ink)
+            {
+                overrideInk=ink;
+                BindingOperations.SetBinding(glow,DropShadowEffect.ColorProperty,ink==null
+                    ? new Binding("Foreground.Color"){Source=text} : new Binding("Color"){Source=ink});
             }
             internal void Fade(bool visible,bool immediate,bool dwelt=true)
             {

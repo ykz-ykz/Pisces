@@ -746,9 +746,7 @@ namespace Pisces
 
         internal bool ToggleFromReading(Reading reading)
         {
-            if (reading == null || reading.Result == null || String.IsNullOrWhiteSpace(reading.DictionaryWord))
-                return false;
-            string word = reading.DictionaryWord.Trim();
+            string word = reading == null ? null : reading.VocabularyText;
             string key = NormalizeKey(word);
             if (key == null) return false;
 

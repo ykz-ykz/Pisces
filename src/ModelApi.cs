@@ -132,7 +132,7 @@ namespace Pisces
                 }
             }
         }
-        static string ExtractJson(string text)
+        internal static string ExtractJson(string text)
         {
             if(text.StartsWith("```") && text.EndsWith("```") && text.IndexOf('\n')>=0)
                 text=text.Substring(text.IndexOf('\n')+1,text.LastIndexOf("```",StringComparison.Ordinal)-text.IndexOf('\n')-1).Trim();

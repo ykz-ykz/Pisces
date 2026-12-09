@@ -202,7 +202,10 @@ namespace Pisces
             question.KeyDown += async delegate(object sender, KeyEventArgs e) {
                 if (e.Key == Key.Enter) { e.Handled = true; await Send(); }
             };
+            PreviewMouseDown += delegate { Tag = false; };
+            PreviewTouchDown += delegate { Tag = false; };
             PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
+                if (e.Key == Key.Tab) Tag = true;
                 if(StudyOpen){
                     HandleStudyKey(e);
                     return;
@@ -440,6 +443,17 @@ namespace Pisces
                 return GeneratedMorphology.Generate(word,profile,token);
             };
             popup.GenerateExample=(word,pos,meaning,count,token)=>LoadExamples(source,word,pos,meaning,count,token);
+            popup.GenerateGrammar=async (input,token)=>{
+                var profile=preferences.Active;
+                if(profile==null || !profile.HasCredentials())throw new InvalidOperationException(ApiHint());
+                string key=profile.Route+"\n"+input.Language+"\n"+input.GlossLanguage+"\n"+input.Text;
+                if(source.GrammarCacheKey==key && source.CachedGrammar!=null)return source.CachedGrammar;
+                var analysis=await GrammarAnalysis.Generate(input,profile,token);
+                token.ThrowIfCancellationRequested();
+                source.GrammarCacheKey=key;
+                source.CachedGrammar=analysis;
+                return analysis;
+            };
             popup.AutoMorph=preferences.AutoMorph;
             popup.ExampleCount=preferences.ExampleCount;
             popup.OpenDictionaryOnDisplay=openDictionary;
@@ -447,9 +461,7 @@ namespace Pisces
             popup.AtlasRequested+=(word,gloss,index,generated)=>{
                 var bounds=popup.ScreenBounds;
                 var origin=new System.Drawing.Point(bounds.Left+bounds.Width/2,bounds.Top+bounds.Height/2);
-                var atlas=new TranslationBubble(origin,delegate{},null,null,speech);
-                atlas.ConfigureAtlas(word,gloss,index,generated);
-                PlaceBubble(atlas,origin,popup);atlas.Show();
+                OpenWordAtlas(word,gloss,index,generated,origin,popup);
             };
             PlaceBubble(popup,point,parent);
             bubbles.Add(popup,source);
@@ -460,6 +472,16 @@ namespace Pisces
             popup.Closed+=delegate {bubbles.Remove(popup);CancelIfUnused(source);};
             if(source.Result!=null) popup.Display(source,Gemini.Usage.LocalReuse(source.Result.ModelId));
             popup.Show();
+        }
+
+        TranslationBubble OpenWordAtlas(string word,string gloss,MorphIndex index,MorphLesson generated,
+                                        System.Drawing.Point origin,TranslationBubble parent)
+        {
+            var atlas = new TranslationBubble(origin,delegate{},null,null,speech);
+            atlas.ConfigureAtlas(word,gloss,index,generated);
+            PlaceBubble(atlas,origin,parent);
+            atlas.Show();
+            return atlas;
         }
         void PlaceBubble(TranslationBubble popup,System.Drawing.Point point,TranslationBubble parent)
         {

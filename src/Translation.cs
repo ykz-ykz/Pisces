@@ -91,6 +91,7 @@ namespace Pisces
 
         static string[] Directions(Reading source)
         {
+            if(source.PhraseLookup)return new[]{source.SecondLanguage+"-"+source.FirstLanguage};
             return new[]{source.FirstLanguage+"-"+source.SecondLanguage,source.SecondLanguage+"-"+source.FirstLanguage,"mixed","other-"+source.FirstLanguage};
         }
         public static object Schema(Reading source,bool image,bool askIpa,bool askExpansion=false)

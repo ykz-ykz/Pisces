@@ -70,29 +70,47 @@ namespace Pisces
                 foreach(var member in group)member.Complete(area,captured ? batchPixels : null);
             }
         }
-        DesktopDuplication duplication;
-        bool duplicationBroken;
+        readonly Dictionary<string,DesktopDuplication> duplications=new Dictionary<string,DesktopDuplication>();
+        readonly Dictionary<string,long> retryDuplication=new Dictionary<string,long>();
         // True while reads come from Desktop Duplication. A read then costs a few
         // milliseconds instead of a Magnification round trip, so callers may sample often.
         internal static volatile bool Fast;
         internal bool Read(System.Drawing.Rectangle bounds,int[] target,bool keepWarm=false)
         {
-            if(GlassQuality.Duplication && !duplicationBroken)
+            var display=System.Windows.Forms.Screen.FromRectangle(bounds);
+            bool useDuplication=GlassQuality.DuplicateDisplay(display.Primary);
+            long retry;
+            if(useDuplication &&
+                (!retryDuplication.TryGetValue(display.DeviceName,out retry) || Stopwatch.GetTimestamp()>=retry))
             {
-                if(duplication==null)duplication=new DesktopDuplication();
+                DesktopDuplication duplication;
+                if(!duplications.TryGetValue(display.DeviceName,out duplication))
+                    duplications.Add(display.DeviceName,duplication=new DesktopDuplication());
                 if(duplication.TryRead(bounds,target))
                 {
-                    firstMiss=0;Fast=true;
-                    if(sampler!=null){sampler.Dispose();sampler=null;}
+                    Fast=true;
+                    GlassQuality.Capture="duplication";
                     return true;
                 }
                 if(duplication.Broken)
                 {
-                    GlassStats.Note("capture: duplication unavailable, using magnifier ("+duplication.Problem+")");
-                    duplication.Dispose();duplication=null;duplicationBroken=true;
+                    GlassStats.Note("capture: duplication unavailable on "+display.DeviceName+" ("+duplication.Problem+")");
+                    duplication.Dispose();
+                    duplications.Remove(display.DeviceName);
+                    retryDuplication[display.DeviceName]=Stopwatch.GetTimestamp()+15*Stopwatch.Frequency;
                 }
             }
-            else if(duplication!=null){duplication.Dispose();duplication=null;}
+            else if(!useDuplication)
+            {
+                DesktopDuplication previous;
+                if(duplications.TryGetValue(display.DeviceName,out previous))
+                {
+                    previous.Dispose();
+                    duplications.Remove(display.DeviceName);
+                }
+                retryDuplication.Remove(display.DeviceName);
+            }
+            if(!display.Primary || !display.Bounds.Contains(bounds))return false;
             Fast=false;GlassQuality.Capture="magnifier";
             if(sampler==null)sampler=new BackdropSampler();
             if(sampler.TryReadExact(bounds,target,keepWarm)){firstMiss=0;recreateAfter=0;return true;}
@@ -137,7 +155,8 @@ namespace Pisces
                     if(--users==0)
                     {
                         if(sampler!=null)sampler.Dispose();
-                        if(duplication!=null){duplication.Dispose();duplication=null;}
+                        foreach(var capture in duplications.Values)capture.Dispose();
+                        duplications.Clear();
                         current=null;
                         Worker.BeginInvokeShutdown(DispatcherPriority.Background);
                     }
