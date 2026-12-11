@@ -18,7 +18,7 @@ namespace Pisces
         const int MaxHeaderBytes = 16 * 1024;
         const int MaxBodyBytes = 64 * 1024;
 
-        readonly Action<string, string, System.Drawing.Point?> onTranslate;
+        readonly Action<string, string, int?, System.Drawing.Point?> onTranslate;
         readonly CancellationTokenSource stop = new CancellationTokenSource();
         TcpListener listener;
 
@@ -35,6 +35,7 @@ namespace Pisces
             public string label { get; set; }
             public string text { get; set; }
             public string context { get; set; }
+            public int? contextOffset { get; set; }
             public string paperTitle { get; set; }
             public string combo { get; set; }
             public BridgePoint anchor { get; set; }
@@ -42,7 +43,7 @@ namespace Pisces
             public double? screenY { get; set; }
         }
 
-        internal LocalBridgeServer(Action<string, string, System.Drawing.Point?> onTranslate)
+        internal LocalBridgeServer(Action<string, string, int?, System.Drawing.Point?> onTranslate)
         {
             this.onTranslate = onTranslate;
         }
@@ -231,13 +232,13 @@ namespace Pisces
                             return;
                         }
 
-                        string context = req.context == null ? "" : req.context.Trim();
+                        string context = req.context ?? "";
                         System.Drawing.Point? anchor = null;
                         if (req.anchor != null && req.anchor.x.HasValue && req.anchor.y.HasValue)
                             anchor = new System.Drawing.Point((int)Math.Round(req.anchor.x.Value), (int)Math.Round(req.anchor.y.Value));
                         else if (req.screenX.HasValue && req.screenY.HasValue)
                             anchor = new System.Drawing.Point((int)Math.Round(req.screenX.Value), (int)Math.Round(req.screenY.Value));
-                        onTranslate(rawText, context, anchor);
+                        onTranslate(rawText, context, req.contextOffset, anchor);
                         await WriteResponse(stream, 200, "OK", "{\"ok\":true}").ConfigureAwait(false);
                     }
                 }

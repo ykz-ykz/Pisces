@@ -31,11 +31,11 @@ namespace Pisces
             tray.DoubleClick+=delegate{Open(false);};
             tray.BalloonTipClicked+=delegate{Open(true);};
             tray.Visible=true;
-            bridge=new LocalBridgeServer((text,context,anchor)=>{
+            bridge=new LocalBridgeServer((text,context,contextOffset,anchor)=>{
                 if(dispatcher.HasShutdownStarted)return;
                 var foreground=Native.GetForegroundWindow();
                 var cursor=Forms.Cursor.Position;
-                dispatcher.BeginInvoke(new Action(()=>Wake().TranslateFromBridge(text,context,foreground,cursor,anchor)));
+                dispatcher.BeginInvoke(new Action(()=>Wake().TranslateFromBridge(text,context,contextOffset,foreground,cursor,anchor)));
             });
             string bridgeError;
             if(!bridge.Start(out bridgeError) && !String.IsNullOrEmpty(bridgeError))

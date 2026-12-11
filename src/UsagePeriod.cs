@@ -36,7 +36,7 @@ namespace Pisces
     internal sealed class UsagePeriod
     {
         internal const string Today="今天";
-        static readonly string[] Colors={"#7760AC","#4C7E93","#AA705A","#63856E","#998047","#927390"};
+        static readonly string[] Colors={"#4B8C7A","#537789","#A7775F","#788964","#9B814E","#85798B"};
         internal UsageRecord[] Rows;
         internal UsageModel[] Models,TokenModels;
         internal UsageBucket[] Buckets;

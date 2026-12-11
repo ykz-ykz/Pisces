@@ -43,9 +43,9 @@ namespace Pisces
     }
     internal static class BrushesForNotes
     {
-        internal static readonly Brush Text=new SolidColorBrush(Color.FromRgb(53,47,65));
-        internal static readonly Brush Purple=new SolidColorBrush(Color.FromRgb(96,72,144));
-        internal static readonly Brush Tint=new SolidColorBrush(Color.FromRgb(241,238,247));
+        internal static readonly Brush Text=new SolidColorBrush(Color.FromRgb(28,36,33));
+        internal static readonly Brush Accent=new SolidColorBrush(Color.FromRgb(40,95,80));
+        internal static readonly Brush Tint=new SolidColorBrush(Color.FromRgb(231,241,235));
     }
     // Only construct local WPF document elements. Release HTML never becomes executable UI or XAML.
     internal sealed class ReleaseHtml
@@ -80,7 +80,7 @@ namespace Pisces
                     blocks.Add(list);continue;
                 }
                 if(name=="blockquote"){
-                    pending=null;var quote=new Section {BorderBrush=BrushesForNotes.Purple,BorderThickness=new Thickness(2,0,0,0),
+                    pending=null;var quote=new Section {BorderBrush=BrushesForNotes.Accent,BorderThickness=new Thickness(2,0,0,0),
                         Padding=new Thickness(10,2,0,0),Margin=new Thickness(0,3,0,7)};
                     Blocks(quote.Blocks,n.ChildNodes);blocks.Add(quote);continue;
                 }
@@ -130,7 +130,7 @@ namespace Pisces
                     if(inLink){InlineChildren(dest,n,true);return;}
                     Uri url;string href=HtmlEntity.DeEntitize(n.GetAttributeValue("href",""));
                     if(href.Length==0 || href.StartsWith("#") || !Uri.TryCreate(page,href,out url) || url.Scheme!="https" || url.UserInfo.Length!=0){InlineChildren(dest,n,inLink);return;}
-                    var link=new Hyperlink {NavigateUri=url,Foreground=BrushesForNotes.Purple,ToolTip=url.AbsoluteUri};
+                    var link=new Hyperlink {NavigateUri=url,Foreground=BrushesForNotes.Accent,ToolTip=url.AbsoluteUri};
                     link.RequestNavigate+=delegate(object sender,System.Windows.Navigation.RequestNavigateEventArgs e){e.Handled=true;OpenLink(e.Uri);};
                     span=link;nextInLink=true;break;
                 default:InlineChildren(dest,n,inLink);return;

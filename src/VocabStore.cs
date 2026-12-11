@@ -414,6 +414,26 @@ namespace Pisces
             }
         }
 
+        internal bool TryReadLegacyPlanId(out string planId)
+        {
+            planId = null;
+            lock (gate)
+            {
+                try
+                {
+                    var data = Json().DeserializeObject(File.ReadAllText(statsPath, Encoding.UTF8)) as Dictionary<string, object>;
+                    object value;
+                    if (data == null || !data.TryGetValue("ActivePlanId", out value)) return false;
+                    planId = value as string;
+                    return value == null || planId != null;
+                }
+                catch (FileNotFoundException) { return false; }
+                catch (DirectoryNotFoundException) { return false; }
+                catch (ArgumentException) { return false; }
+                catch (InvalidOperationException) { return false; }
+            }
+        }
+
         internal void SetDailyGoal(int goal)
         {
             goal = Math.Max(5, Math.Min(200, goal));

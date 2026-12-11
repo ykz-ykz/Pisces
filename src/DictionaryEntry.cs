@@ -44,10 +44,11 @@ namespace Pisces
             if(pos.Length==0 || pos.Length>24 || pos.IndexOf(':')>=0 || pos.IndexOf('：')>=0)return null;
             return pos;
         }
-        internal static DictionaryEntry Parse(string text,string knownIpa,string word=null,string[] variants=null)
+        internal static DictionaryEntry Parse(string text,string knownIpa,string word,string[] variants)
         {
             var entry=new DictionaryEntry();
             var rows=new List<DictionarySense>();
+            bool matchedWord=false;
             foreach(string raw in text.Split('\n'))
             {
                 string line=raw.Trim();
@@ -61,8 +62,15 @@ namespace Pisces
                 if(split<=0) continue;
                 if(line.StartsWith("@",StringComparison.Ordinal))
                 {
-                    int number;
                     string label=line.Substring(split+1).Trim();
+                    if(split==1)
+                    {
+                        if(!String.Equals(label.Replace('’','\''),word.Replace('’','\''),StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("模型返回的词条与所选词不一致。");
+                        matchedWord=true;
+                        continue;
+                    }
+                    int number;
                     if(variants!=null && Int32.TryParse(line.Substring(1,split-1),out number) && number>=1 &&
                         number<=variants.Length && label.Length>0 && label.Length<=64)
                         entry.ReadingLabels[variants[number-1]]=label;
@@ -72,7 +80,7 @@ namespace Pisces
                 string gloss=line.Substring(split+1).Trim().Trim('*','`').Trim().TrimEnd('；','。');
                 if(pos!=null && gloss.Length>0) rows.Add(new DictionarySense { pos=pos, meaning=gloss });
             }
-            if(knownIpa==null || rows.Count==0) throw new InvalidOperationException("模型返回的词条不完整。");
+            if(!matchedWord || knownIpa==null || rows.Count==0) throw new InvalidOperationException("模型返回的词条不完整。");
             entry.ipa=knownIpa;
             entry.senses=rows.GroupBy(s=>new { s.pos,s.meaning }).Select(g=>g.First()).Take(6).ToArray();
             return entry;

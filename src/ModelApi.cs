@@ -140,7 +140,7 @@ namespace Pisces
             int open=text.IndexOf('{'),close=text.LastIndexOf('}');
             return open>=0 && close>open ? text.Substring(open,close-open+1).Trim() : text;
         }
-        internal static async Task<Gemini.Answer> Request(object input,string instruction,object schema,ApiProfile profile,CancellationToken token,string activity,bool conversation=false,string chatFormat=null,string thinkingMode=null)
+        internal static async Task<Gemini.Answer> Request(object input,string instruction,object schema,ApiProfile profile,CancellationToken token,string activity,bool conversation=false,string chatFormat=null,string thinkingMode=null,int? maxOutputTokens=null)
         {
             var json=Json();
             Dictionary<string,object> payload;
@@ -157,6 +157,7 @@ namespace Pisces
                 if(conversation) messages.AddRange((IEnumerable<object>)input);
                 else messages.Add(new {role="user",content=input});
                 payload=new Dictionary<string,object>{{"model",profile.Model},{"messages",messages}};
+                if(maxOutputTokens.HasValue)payload["max_tokens"]=maxOutputTokens.Value;
             }
             ThinkingMode.Apply(profile,payload,thinkingMode);
             token.ThrowIfCancellationRequested();
@@ -178,7 +179,13 @@ namespace Pisces
                     if(chat!=null && chat.usage!=null)usage=chat.usage.ToUsage(profile.Model);
                     var choice=chat==null || chat.choices==null?null:chat.choices.FirstOrDefault();
                     text=choice==null || choice.message==null?null:choice.message.FinalText();
-                    if(String.IsNullOrWhiteSpace(text) || choice.finish_reason=="length")throw new InvalidOperationException("模型未返回完整文字，请检查模型或缩小选区。");
+                    bool truncated=choice!=null && choice.finish_reason=="length";
+                    if(String.IsNullOrWhiteSpace(text) || truncated)
+                    {
+                        var error=new InvalidOperationException("模型未返回完整文字，请检查模型或缩小选区。");
+                        if(truncated)error.Data["OutputLimitReached"]=true;
+                        throw error;
+                    }
                     text=text.Trim();
                     if(schema!=null)text=ExtractJson(text);
                 }

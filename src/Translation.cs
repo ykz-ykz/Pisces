@@ -10,6 +10,7 @@ namespace Pisces
     // Keep separators in the original string; free-form model output never owns the layout.
     internal sealed class TextLayout
     {
+        static readonly Regex StudyEmphasis = new Regex(@"【([A-Za-z]+(?:['’\- ][A-Za-z]+)*)】",RegexOptions.Compiled);
         readonly string source;
         readonly List<int> starts = new List<int>();
         public readonly List<string> Cells = new List<string>();
@@ -58,10 +59,9 @@ namespace Pisces
         static string Escape(string value) { return (value ?? "").Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;"); }
         internal string TranslationInput(string before,string after)
         {
-            var data=new Dictionary<string,object>{{"selected",Cells}};
-            if(!String.IsNullOrWhiteSpace(before))data["before"]=before;
-            if(!String.IsNullOrWhiteSpace(after))data["after"]=after;
-            return new JavaScriptSerializer().Serialize(data);
+            if(!String.IsNullOrWhiteSpace(before) || !String.IsNullOrWhiteSpace(after))
+                return StudyEmphasis.Replace(MarkedContext(before,after),"$1");
+            return new JavaScriptSerializer().Serialize(new { selected=Cells.Select(cell=>StudyEmphasis.Replace(cell,"$1")).ToArray() });
         }
     }
 
@@ -78,6 +78,8 @@ namespace Pisces
 
     internal sealed class Translation
     {
+        static readonly Regex Words = new Regex(@"\p{L}[\p{L}\p{M}]*(?:['’\-][\p{L}\p{M}]+)*",RegexOptions.Compiled);
+        static readonly Regex LatinWord = new Regex(@"\A[\p{P}\s]*[A-Za-z]+(?:['’\-][A-Za-z]+)*[\p{P}\s]*\z",RegexOptions.Compiled);
         public string[] cells { get; set; }
         public ImageBlock[] blocks { get; set; }
         public string direction { get; set; }
@@ -204,6 +206,11 @@ namespace Pisces
         {
             if(Regex.IsMatch(value,@"</?t>",RegexOptions.IgnoreCase) && !Regex.IsMatch(original,@"</?t>",RegexOptions.IgnoreCase))
                 throw new InvalidOperationException("模型把上下文标记带进了译文，请重试。");
+            // Only reject an obvious word gloss for a much longer selection; a complete CJK
+            // sentence can be much shorter and does not have to contain spaces.
+            bool sentenceSized=original.Length>=44 && Words.Matches(original).Count>=8;
+            if(sentenceSized && (LatinWord.IsMatch(value) || value.Count(Char.IsLetter)<=3 && !value.Any(Char.IsDigit)))
+                throw new InvalidOperationException("模型只译出了选区中的一个词，请重试。");
             foreach(bool before in new[]{true,false})
             {
                 string context=before ? source.Before : source.After;
@@ -213,7 +220,13 @@ namespace Pisces
                 if(edge.Length<16)continue;
                 string excerpt=before ? edge.Substring(edge.Length-16) : edge.Substring(0,16);
                 if(!original.Contains(excerpt) && value.Contains(excerpt))
-                    throw new InvalidOperationException("模型返回了选区外的文字，请重试。");
+                {
+                    // A parallel translation next to a selected sentence can legitimately
+                    // coincide with its translation. A word lookup still cannot return it wholesale.
+                    var excerptLanguage=LanguageRouting.Recognize(excerpt,source.FirstLanguage,source.SecondLanguage);
+                    if(!sentenceSized || !direction.EndsWith("-"+excerptLanguage,StringComparison.Ordinal))
+                        throw new InvalidOperationException("模型返回了选区外的文字，请重试。");
+                }
             }
             if(direction=="mixed" || String.Equals(original.Trim(),value.Trim(),StringComparison.OrdinalIgnoreCase))return;
             string declared=direction.Split('-')[0];

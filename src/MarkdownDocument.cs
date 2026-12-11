@@ -34,13 +34,13 @@ namespace Pisces
         }
 
         static readonly FontFamily MonoFont = new FontFamily("Cascadia Mono, Consolas, Courier New");
-        static readonly Brush QuoteBorder = Freeze(Color.FromRgb(0x8F, 0x7B, 0xC0));
-        static readonly Brush QuoteBg = Freeze(Color.FromRgb(0xF6, 0xF4, 0xFB));
+        static readonly Brush QuoteBorder = Freeze(Color.FromRgb(106, 151, 136));
+        static readonly Brush QuoteBg = Freeze(Color.FromRgb(241, 247, 243));
         static readonly Brush CodeBg = Freeze(Color.FromRgb(0xEF, 0xEB, 0xF8));
         static readonly Brush CodeInk = Freeze(Color.FromRgb(0x48, 0x37, 0x71));
-        static readonly Brush CodeBlockBg = Freeze(Color.FromRgb(0xF5, 0xF3, 0xFA));
-        static readonly Brush CodeBlockBorder = Freeze(Color.FromRgb(0xE4, 0xE0, 0xEF));
-        static readonly Brush HeadingInk = Freeze(Color.FromRgb(0x36, 0x2B, 0x56));
+        static readonly Brush CodeBlockBg = Freeze(Color.FromRgb(241, 247, 243));
+        static readonly Brush CodeBlockBorder = Freeze(Color.FromRgb(215, 230, 221));
+        static readonly Brush HeadingInk = Freeze(Color.FromRgb(33, 59, 49));
 
         static SolidColorBrush Freeze(Color c)
         {

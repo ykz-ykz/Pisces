@@ -62,7 +62,7 @@ namespace Pisces
             Width=Math.Min(540,area.Width);Height=Math.Min(545,area.Height);
             MinWidth=Math.Min(340,area.Width);MinHeight=Math.Min(310,area.Height);
             Resources.MergedDictionaries.Add(theme);
-            Background=new SolidColorBrush(Color.FromRgb(248,248,251));
+            Background=(Brush)theme["AppBackdrop"];
             FontFamily=owner.FontFamily;
             var root=new Grid {Margin=new Thickness(20,17,16,14)};
             root.RowDefinitions.Add(new RowDefinition {Height=GridLength.Auto});root.RowDefinitions.Add(new RowDefinition());
@@ -79,7 +79,7 @@ namespace Pisces
             foreach(var tab in new[]{names,terms}){tab.Style=(Style)theme["ChartChoice"];tab.GroupName="AboutPages";}
             tabs.Children.Add(names);tabs.Children.Add(terms);
             header.Children.Add(new Border {Child=tabs,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center,
-                Padding=new Thickness(3),CornerRadius=new CornerRadius(7),Background=new SolidColorBrush(Color.FromRgb(236,232,245))});
+                Padding=new Thickness(3),CornerRadius=new CornerRadius(7),Background=(Brush)theme["JadeTint"]});
             root.Children.Add(header);
             var card=new Border {Style=(Style)theme["Card"],Padding=new Thickness(15,4,8,10),Margin=new Thickness(),Child=article};
             Grid.SetRow(card,1);root.Children.Add(card);

@@ -12,14 +12,18 @@ namespace Pisces
 {
     internal sealed partial class LensWindow
     {
-        static readonly string[] SettingsSections={"Models","Translation","Speech","Keys","About"};
+        static readonly string[] SettingsSections={"Models","Translation","Appearance","Speech","Keys","About"};
         string settingsSection="Models";
         ReaderScroll settingsScroll;
         readonly ScaleTransform underlineWidth=new ScaleTransform();
         readonly TranslateTransform underlinePosition=new TranslateTransform();
+        Brush frostedDesktop;
+        static bool reduceDesktopMotion;
 
         void WireWorkspace()
         {
+            frostedDesktop=(Brush)view.Resources["AppBackdrop"];
+            ApplyDesktopAppearance();
             Click("NavHome",delegate {SuspendSettings();ShowHome();});
             Click("ChangeLanguages",delegate {Settings();FocusSetting("Translation","FirstLanguagePicker");});
             Click("EditShortcut",delegate {Settings();FocusSetting("Keys","SelectShortcut");});
@@ -52,7 +56,8 @@ namespace Pisces
             {
                 var page=Part<Grid>(name);
                 page.IsVisibleChanged+=delegate {
-                    if(page.IsVisible && IsLoaded)RevealWorkspace(page,0,9);
+                    if(page.IsVisible && IsLoaded && WorkspaceMotion)
+                        page.BeginAnimation(OpacityProperty,Transition(.72,1,180));
                 };
             }
             SizeChanged+=delegate {FitWorkspace(ActualWidth);};
@@ -68,7 +73,7 @@ namespace Pisces
             foreach(var name in new[]{"EmptySelectionPicker","AutoMorphPicker","ProfilePicker","ThinkingPicker","FirstLanguagePicker","SecondLanguagePicker",
                 "SpeechSource","SpeechRegion","EnglishSpeechVoice","WordSpeechPicker","SpeechKeyProfiles","UsageMonth","GlassPicker","CapturePicker"})
                 WirePicker(Part<ComboBox>(name));
-            foreach(var name in new[]{"MergeShortcuts","ExpandWords","ShowTokenUsage","AutoStart"})
+            foreach(var name in new[]{"MergeShortcuts","ExpandWords","ShowTokenUsage","DesktopMotion","DesktopGlass","AutoStart"})
                 WireSwitch(Part<CheckBox>(name));
             WireDisclosures();
         }
@@ -116,7 +121,7 @@ namespace Pisces
             toggle.Unchecked+=delegate {position(true);};
         }
 
-        static readonly Color SwitchKnobOff=Color.FromRgb(0x82,0x7B,0x93);
+        static readonly Color SwitchKnobOff=Color.FromRgb(121,149,138);
         static void Fade(UIElement element,double to,bool animate)
         {
             double from=element.Opacity;
@@ -203,7 +208,13 @@ namespace Pisces
         {
             bool compact=width<715;
             FitStudySidebar(width, false);
-            Part<TextBlock>("BrandText").Visibility=compact ? Visibility.Collapsed : Visibility.Visible;
+            Part<Border>("Sidebar").Tag=compact ? "compact" : null;
+            foreach(var name in new[]{"NavHome","OpenStudy","OpenRecent","OpenUsage","Config","Pin"})
+            {
+                var button=Part<Button>(name);
+                button.HorizontalContentAlignment=compact ? HorizontalAlignment.Center : name=="OpenStudy" ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+                button.Padding=compact ? new Thickness() : new Thickness(12,0,12,0);
+            }
             Part<Grid>("Workspace").Margin=width<530 ? new Thickness(12,12,10,10) : new Thickness(26,20,22,14);
             UpdateStudyBadge();
         }
@@ -212,7 +223,7 @@ namespace Pisces
         {
             var sidebar = Part<Border>("Sidebar");
             bool focused = StudyFocusLayout;
-            double target = focused ? 0 : width < 715 ? 62 : 164;
+            double target = focused ? 0 : width < 715 ? 66 : 164;
             if ((double)sidebar.GetAnimationBaseValue(WidthProperty) != target)
             {
                 double from = sidebar.Width;
@@ -230,7 +241,7 @@ namespace Pisces
             var area=Part<Grid>("ReadingArea");
             area.Visibility=editing || RecentOpen || UsageOpen || StudyOpen ? Visibility.Collapsed : Visibility.Visible;
             string active=editing ? "Config" : UsageOpen ? "OpenUsage" : StudyOpen ? "OpenStudy" :
-                RecentOpen || Part<Grid>("Reader").Visibility==Visibility.Visible ? "OpenRecent" : "NavHome";
+                RecentOpen || (Part<Grid>("Reader").Visibility==Visibility.Visible && reading!=workbenchReading) ? "OpenRecent" : "NavHome";
             foreach(var name in new[]{"NavHome","OpenStudy","OpenRecent","OpenUsage","Config"})
                 Part<Button>(name).Tag=name==active?"current":null;
             bool moved=navCurrent!=null && navCurrent!=active;
@@ -284,7 +295,13 @@ namespace Pisces
         // Horizontal travel: switching between siblings moves a little, going a level deeper
         // (or coming back) moves further. Top-level pages rise vertically instead.
         const double PeerShift=6,DepthShift=12;
-        static bool WorkspaceMotion {get {return SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;}}
+        static bool WorkspaceMotion {get {return !reduceDesktopMotion && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;}}
+
+        void ApplyDesktopAppearance()
+        {
+            reduceDesktopMotion=preferences.ReduceDesktopMotion;
+            view.Resources["AppBackdrop"]=preferences.SolidDesktopBackground ? view.Resources["SolidDesktop"] : frostedDesktop;
+        }
 
         static DoubleAnimation Transition(double start,double end,int duration=170)
         {

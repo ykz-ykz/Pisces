@@ -144,12 +144,16 @@ namespace Pisces
     internal sealed class WordbookStore
     {
         internal static readonly WordbookStore Local = new WordbookStore(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pisces", "Vocabulary"));
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pisces", "Vocabulary"), VocabStore.Local);
 
         readonly string booksDir;
         readonly string plansDir;
         readonly string catalogCachePath;
+        readonly string activePlanPath;
+        readonly VocabStore vocab;
         readonly object gate = new object();
+        bool activeSelectionLoaded;
+        string activePlanId;
         StudyPlan loadedActivePlan;
         internal event Action Changed;
 
@@ -161,11 +165,13 @@ namespace Pisces
             return c;
         }
 
-        internal WordbookStore(string rootDir)
+        internal WordbookStore(string rootDir, VocabStore vocab)
         {
             booksDir = Path.Combine(rootDir, "Books");
             plansDir = Path.Combine(rootDir, "Plans");
             catalogCachePath = Path.Combine(booksDir, "catalog.json");
+            activePlanPath = Path.Combine(rootDir, "active-plan.json");
+            this.vocab = vocab;
         }
 
         static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue }; }
@@ -374,9 +380,11 @@ namespace Pisces
                 Progress = new Dictionary<string, VocabEntry>(StringComparer.Ordinal)
             };
 
-            SavePlan(plan);
-            lock (gate) { loadedActivePlan = plan; }
-            VocabStore.Local.SetActivePlanId(plan.Id);
+            lock (gate)
+            {
+                WriteJson(PlanFile(plan.Id), plan);
+                SetActivePlanLocked(plan);
+            }
             Notify();
             return plan;
         }
@@ -392,18 +400,22 @@ namespace Pisces
             if (plan == null || String.IsNullOrWhiteSpace(plan.Id)) return;
             lock (gate)
             {
-                try
-                {
-                    string folder = PlanFolder(plan.Id);
-                    Directory.CreateDirectory(folder);
-                    string file = PlanFile(plan.Id);
-                    string tmp = file + ".tmp";
-                    File.WriteAllText(tmp, Json().Serialize(plan), new UTF8Encoding(false));
-                    if (File.Exists(file)) File.Replace(tmp, file, null);
-                    else File.Move(tmp, file);
-                }
+                try { WriteJson(PlanFile(plan.Id), plan); }
                 catch { }
             }
+        }
+
+        static void WriteJson(string path, object value)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, Json().Serialize(value), new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
 
         internal StudyPlan LoadPlan(string planId)
@@ -429,38 +441,97 @@ namespace Pisces
             }
         }
 
-        internal StudyPlan ActivePlan()
+        internal string ActivePlanId()
         {
-            string activeId = VocabStore.Local.GetStats().ActivePlanId;
-            if (String.IsNullOrWhiteSpace(activeId))
-            {
-                lock (gate) { loadedActivePlan = null; }
-                return null;
-            }
             lock (gate)
             {
-                if (loadedActivePlan != null && loadedActivePlan.Id == activeId) return loadedActivePlan;
+                if (activeSelectionLoaded) return activePlanId;
+                string id;
+                bool selectionBusy = false;
+                try
+                {
+                    id = ReadActiveSelection();
+                    activePlanId = id;
+                    activeSelectionLoaded = true;
+                    return id;
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
+                // A busy file may be readable on the next call. Keep the saved selection intact.
+                catch (IOException) { selectionBusy = true; }
+                catch (UnauthorizedAccessException) { selectionBusy = true; }
+
+                try
+                {
+                    if (!vocab.TryReadLegacyPlanId(out id))
+                    {
+                        if (selectionBusy) return null;
+                        var saved = ListSavedPlans();
+                        if (saved.Length != 1) return null;
+                        id = saved[0].Id;
+                    }
+                }
+                catch (IOException) { return null; }
+                catch (UnauthorizedAccessException) { return null; }
+                if (!String.IsNullOrWhiteSpace(id) && id != SafeId(id)) return null;
+                id = String.IsNullOrWhiteSpace(id) ? null : id;
+                if (selectionBusy) return id;
+                try { SaveActiveSelectionLocked(id); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                return id;
             }
-            var loaded = LoadPlan(activeId);
-            lock (gate) { loadedActivePlan = loaded; }
-            return loaded;
+        }
+
+        string ReadActiveSelection()
+        {
+            string text = File.ReadAllText(activePlanPath, Encoding.UTF8).Trim();
+            if (text == "null") return null; // Explicitly studying only the vocabulary notebook.
+            string id = Json().DeserializeObject(text) as string;
+            if (String.IsNullOrWhiteSpace(id) || id != SafeId(id)) throw new InvalidOperationException("词书计划记录无效。");
+            return id;
+        }
+
+        void SaveActiveSelectionLocked(string id)
+        {
+            WriteJson(activePlanPath, id);
+            activePlanId = id;
+            activeSelectionLoaded = true;
+        }
+
+        void SetActivePlanLocked(StudyPlan plan)
+        {
+            string id = plan == null ? null : plan.Id;
+            SaveActiveSelectionLocked(id);
+            loadedActivePlan = plan;
+            vocab.SetActivePlanId(id); // Keep the legacy field available for older builds.
+        }
+
+        internal StudyPlan ActivePlan()
+        {
+            lock (gate)
+            {
+                loadedActivePlan = LoadPlan(ActivePlanId());
+                return loadedActivePlan;
+            }
         }
 
         internal void ActivatePlan(string planId)
         {
-            if (String.IsNullOrWhiteSpace(planId))
+            lock (gate)
             {
-                lock (gate) { loadedActivePlan = null; }
-                VocabStore.Local.SetActivePlanId(null);
-                Notify();
-                return;
+                var plan = LoadPlan(planId);
+                if (plan == null && !String.IsNullOrWhiteSpace(planId))
+                    throw new InvalidOperationException("无法读取所选词书计划。");
+                SetActivePlanLocked(plan);
+                if (plan != null)
+                {
+                    plan.LastStudiedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    SavePlan(plan);
+                }
             }
-            var plan = LoadPlan(planId);
-            if (plan == null) return;
-            plan.LastStudiedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            SavePlan(plan);
-            lock (gate) { loadedActivePlan = plan; }
-            VocabStore.Local.SetActivePlanId(plan.Id);
             Notify();
         }
 
@@ -468,18 +539,17 @@ namespace Pisces
         internal void DeletePlanPermanently(string planId)
         {
             if (String.IsNullOrWhiteSpace(planId)) return;
-            bool wasActive = VocabStore.Local.GetStats().ActivePlanId == planId;
             lock (gate)
             {
-                if (loadedActivePlan != null && loadedActivePlan.Id == planId) loadedActivePlan = null;
-                try
+                bool wasActive = ActivePlanId() == planId;
+                string folder = PlanFolder(planId);
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+                if (wasActive)
                 {
-                    string folder = PlanFolder(planId);
-                    if (Directory.Exists(folder)) Directory.Delete(folder, true);
+                    loadedActivePlan = null;
+                    SetActivePlanLocked(null);
                 }
-                catch { }
             }
-            if (wasActive) VocabStore.Local.SetActivePlanId(null);
             Notify();
         }
 

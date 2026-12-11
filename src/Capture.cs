@@ -51,10 +51,9 @@ namespace Pisces
         {
             return ReadForHotkey(window,cursor,expandWords,CancellationToken.None);
         }
-        // Read only the current UIA text selection anchor (no clipboard or hotkey fallback).
-        internal static Point? ReadAnchor(IntPtr window, Point cursor, out Rectangle selectionBounds)
+        // Read the browser selection without synthesizing keyboard input or touching the clipboard.
+        internal static Reading ReadBrowserSelection(IntPtr window, Point cursor)
         {
-            selectionBounds=Rectangle.Empty;
             if (window==IntPtr.Zero || Native.GetForegroundWindow()!=window) return null;
             IUIAutomation automation = new CUIAutomation8();
             var walker = automation.RawViewWalker;
@@ -76,9 +75,7 @@ namespace Pisces
             }
             if(result==null && !password && Native.GetForegroundWindow()==window)
                 result=ReadRendererSelection(automation,walker,window,false,checkedDocuments);
-            if(password || result==null || !result.Anchor.HasValue) return null;
-            selectionBounds=result.SelectionBounds ?? Rectangle.Empty;
-            return result.Anchor;
+            return password || Native.GetForegroundWindow()!=window ? null : result;
         }
         internal static Reading ReadForHotkey(IntPtr window, Point cursor, bool expandWords,CancellationToken token,
             bool ctrlCReserved=false,bool ctrlInsertReserved=false)

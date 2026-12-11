@@ -30,6 +30,9 @@ static class GrammarChecks
         var analysis = app.GetType("Pisces.GrammarAnalysis",true);
         parse = analysis.GetMethod("Parse",Members);
         missingLetDetails = analysis.GetMethod("MissingLetDetails",Members);
+        CheckBridgeContext(app);
+        CheckTranslationCoverage(app);
+        CheckDictionaryHeadword(app);
 
         foreach(bool quoted in new[]{true,false})
         {
@@ -79,6 +82,13 @@ static class GrammarChecks
             "{\"s\":1,\"g\":[[\"V\",\"Call\"],[\"O\",\"me\"],[\"A\",\"before leaving\"]]," +
             "\"c\":[[4,\"before leaving\",\"before\",[[\"V\",\"leaving\"]]]]}");
         Check("a reduced time clause keeps its predication",Ranges(timeClause,"Clauses")=="3-4:4");
+
+        var cloze=Parse("Leo tried to ____ until we arrived.",
+            "{\"s\":1,\"g\":[[\"S\",\"Leo\"],[\"V\",\"tried\"],[\"C\",\"to ____\"],[\"L\",\"until\"],[\"S\",\"we\"],[\"V\",\"arrived\"]],"+
+            "\"c\":[[\"time\",\"until we arrived\",\"until\"]],\"p\":[[\"try to ____\",\"试图做某事\"]]}");
+        Check("a cloze slot keeps one range and leaves the later clause aligned",
+            Ranges(cloze,"Groups").Contains("3-4:4,5-5:7,6-6:1,7-7:2") && Ranges(cloze,"Clauses")=="5-7:4");
+        Check("cloze blanks are excluded from glossary entries", !((IEnumerable)Field(cloze,"Phrases")).Cast<object>().Any());
 
         var missingAfter = Parse("Call me after closing the shop.",
             "{\"s\":1,\"g\":[[\"V\",\"Call\"],[\"O\",\"me\"],[\"A\",\"after\"],[\"V\",\"closing\"],[\"O\",\"the shop\"]]," +
@@ -137,6 +147,92 @@ static class GrammarChecks
         var suggestion = Parse("Let’s check the schedule.",
             "{\"s\":1,\"u\":1,\"g\":[[\"X\",\"Let’s\"],[\"V\",\"check\"],[\"O\",\"the schedule\"]]}");
         Check("a let’s suggestion never claims the omitted subject you",!(bool)Field(suggestion,"ImplicitSubject"));
+    }
+
+    static void CheckBridgeContext(Assembly app)
+    {
+        var readingType=app.GetType("Pisces.Reading",true);
+        var sentenceType=app.GetType("Pisces.SentenceContext",true);
+        var apply=sentenceType.GetMethod("TryApplyBridgeContext",Members);
+        var trim=sentenceType.GetMethod("Trim",Members);
+        var reading=Activator.CreateInstance(readingType,true);
+        readingType.GetField("Selection",Members).SetValue(reading,"stores");
+        readingType.GetField("Before",Members).SetValue(reading,"");
+        readingType.GetField("After",Members).SetValue(reading,"");
+        const string text="Commuting along the same street or eating the same lunch requires very little mental effort, " +
+            "so the brain quietly hits 'fast-forward (快进)' and stores fewer fresh details.";
+        Check("a context truncated before the selection cannot be treated as its prefix",
+            !(bool)apply.Invoke(null,new object[]{reading,text.Substring(0,140),null}) &&
+            (string)Field(reading,"Before")=="");
+        Check("the full sentence reaches the bridge with its selection offset",
+            (bool)apply.Invoke(null,new object[]{reading,text,text.IndexOf("stores",StringComparison.Ordinal)}));
+        trim.Invoke(null,new[]{reading});
+        string before=(string)Field(reading,"Before"),after=(string)Field(reading,"After");
+        Check("clipping retains the text following the selected verb",
+            before.EndsWith("and ",StringComparison.Ordinal) && after==" fewer fresh details.");
+        var markedText=readingType.GetMethod("MarkedText",Members);
+        string prompt=(string)markedText.Invoke(reading,null);
+        Check("the translation request marks the selection and retains its suffix",
+            prompt==before+"<t>stores</t>"+after);
+        const string repeated="The stores opened, and it stores backup files.";
+        Check("selection offsets disambiguate repeated words",
+            (bool)apply.Invoke(null,new object[]{reading,repeated,repeated.LastIndexOf("stores",StringComparison.Ordinal)}) &&
+            (string)markedText.Invoke(reading,null)=="The stores opened, and it <t>stores</t> backup files.");
+        Check("legacy bridge clients can omit the offset",
+            (bool)apply.Invoke(null,new object[]{reading,"It stores backups.",null}) &&
+            (string)Field(reading,"After")==" backups.");
+    }
+
+    static void CheckTranslationCoverage(Assembly app)
+    {
+        var type=app.GetType("Pisces.Reading",true);
+        var reading=Activator.CreateInstance(type,true);
+        const string source="She adopted a stray dog mainly for 【company】 after moving to an unfamiliar city alone.";
+        const string gloss="独自搬到一个陌生城市后，她领养了一只流浪狗，主要是为了作伴。";
+        type.GetField("Selection",Members).SetValue(reading,source);
+        type.GetField("Before",Members).SetValue(reading,"25 ");
+        type.GetField("After",Members).SetValue(reading,gloss);
+        var layout=type.GetProperty("Layout",Members).GetValue(reading,null);
+        var prepare=layout.GetType().GetMethod("TranslationInput",Members);
+        string marked=(string)prepare.Invoke(layout,new object[]{"25 ",gloss});
+        string standalone=(string)prepare.Invoke(layout,new object[]{null,null});
+        Check("question emphasis does not compete with the sent sentence span",
+            marked=="25 <t>"+source.Replace("【","").Replace("】","")+"</t>"+gloss &&
+            standalone.Contains("for company after") && (string)Field(reading,"Selection")==source);
+
+        var translate=app.GetType("Pisces.Translation",true).GetMethod("Parse",Members);
+        bool rejected=false;
+        try { translate.Invoke(null,new[]{reading,"{\"direction\":\"en-zh\",\"cells\":[\"陪伴\"]}"}); }
+        catch(TargetInvocationException error) { rejected=error.InnerException is InvalidOperationException; }
+        Check("a short gloss cannot pass for the whole sentence",rejected);
+        var full=translate.Invoke(null,new[]{reading,"{\"direction\":\"en-zh\",\"cells\":[\""+gloss+"\"]}"});
+        Check("the full translation may agree with the parallel text",(string)full.GetType().GetProperty("Plain",Members).GetValue(full,null)==gloss);
+
+        var shortReading=Activator.CreateInstance(type,true);
+        type.GetField("Selection",Members).SetValue(shortReading,"company");
+        var shortResult=translate.Invoke(null,new[]{shortReading,"{\"direction\":\"en-zh\",\"cells\":[\"陪伴\"]}"});
+        Check("the same gloss remains valid for a genuine word selection",
+            (string)shortResult.GetType().GetProperty("Plain",Members).GetValue(shortResult,null)=="陪伴");
+    }
+
+    static void CheckDictionaryHeadword(Assembly app)
+    {
+        var dictionary=app.GetType("Pisces.DictionaryEntry",true);
+        var parseEntry=dictionary.GetMethod("Parse",Members);
+        const string target="submarine's";
+        const string ipa="/səbmɝˈinz/";
+        foreach(string wrong in new[]{"@|minute\nadj.|微小的", "adj.|微小的"})
+        {
+            bool rejected=false;
+            try { parseEntry.Invoke(null,new object[]{wrong,ipa,target,null}); }
+            catch(TargetInvocationException error) { rejected=error.InnerException is InvalidOperationException; }
+            Check("dictionary entry requires the selected headword",rejected);
+        }
+        var entry=parseEntry.Invoke(null,new object[]{"@|submarine’s\n"+ipa+"\nn.|潜艇的\n@1|minute",null,target,null});
+        var sense=((IEnumerable)dictionary.GetProperty("senses",Members).GetValue(entry,null)).Cast<object>().Single();
+        Check("dictionary entry accepts typographic apostrophes and preserves the requested gloss",
+            (string)sense.GetType().GetProperty("meaning",Members).GetValue(sense,null)=="潜艇的");
+        Check("unrequested pronunciation labels are ignored",((IDictionary)Field(entry,"ReadingLabels")).Count==0);
     }
 
     static object Parse(string sentence,string json,bool quoted=true)

@@ -12,9 +12,9 @@ namespace Pisces
 {
     internal sealed class UsageTrend : Canvas
     {
-        static readonly Brush Ink=Frozen(Color.FromRgb(106,83,153));
-        static readonly Brush Muted=Frozen(Color.FromRgb(105,99,119));
-        static readonly Brush Rule=Frozen(Color.FromRgb(231,227,239));
+        static readonly Brush Ink=Frozen(Color.FromRgb(40,95,80));
+        static readonly Brush Muted=Frozen(Color.FromRgb(80,99,92));
+        static readonly Brush Rule=Frozen(Color.FromRgb(215,231,222));
         // Shared brushes never change; frozen ones skip change tracking.
         static Brush Frozen(Color color){var brush=new SolidColorBrush(color);brush.Freeze();return brush;}
         readonly TextBlock readout;
@@ -105,7 +105,7 @@ namespace Pisces
                 }
                 var area=new PointCollection(points);
                 area.Add(new Point(X(end-1),bottom));area.Add(new Point(X(start),bottom));
-                plot.Children.Add(new Polygon {Points=area,Fill=new LinearGradientBrush(Color.FromArgb(53,134,105,185),Color.FromArgb(5,134,105,185),90)});
+                plot.Children.Add(new Polygon {Points=area,Fill=new LinearGradientBrush(Color.FromArgb(53,80,149,129),Color.FromArgb(5,80,149,129),90)});
                 plot.Children.Add(new Polyline {Points=points,Stroke=Ink,StrokeThickness=2.4,StrokeLineJoin=PenLineJoin.Round});
                 var last=points[points.Count-1];
                 var dot=new Ellipse {Width=6,Height=6,Fill=Ink};SetLeft(dot,last.X-3);SetTop(dot,last.Y-3);plot.Children.Add(dot);

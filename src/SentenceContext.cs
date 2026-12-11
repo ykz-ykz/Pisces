@@ -11,6 +11,23 @@ namespace Pisces
         internal const int ExtraBytes = 144;
         static readonly Regex Endings = new Regex(@"(?:[。！？!?]+|\.(?=\s|$)|…+)[”’""」』）)\]]*",RegexOptions.Compiled);
 
+        internal static bool TryApplyBridgeContext(Reading reading,string context,int? offset)
+        {
+            if(String.IsNullOrWhiteSpace(context))return false;
+            string selection=reading.Selection;
+            int start=offset ?? -1;
+            if(start<0 || start>context.Length-selection.Length ||
+                String.CompareOrdinal(context,start,selection,0,selection.Length)!=0)
+            {
+                start=context.IndexOf(selection,StringComparison.Ordinal);
+                if(start<0)start=context.IndexOf(selection,StringComparison.OrdinalIgnoreCase);
+            }
+            if(start<0)return false;
+            reading.Before=context.Substring(0,start);
+            reading.After=context.Substring(start+selection.Length);
+            return true;
+        }
+
         internal static void Trim(Reading reading)
         {
             string text=reading.Before+reading.Selection+reading.After;

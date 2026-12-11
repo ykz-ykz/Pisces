@@ -90,8 +90,8 @@ namespace Pisces
         static readonly Brush StudyCoralInk = Frozen(Color.FromRgb(169, 66, 51));
         static readonly Brush StudyCoralBg = Frozen(Color.FromRgb(253, 243, 241));
         static readonly Brush StudyCoralBorder = Frozen(Color.FromRgb(238, 210, 204));
-        static readonly Brush StudyHighlightBg = Frozen(Color.FromRgb(235, 228, 247));
-        static readonly Brush StudySoftRowBg = Frozen(Color.FromRgb(249, 248, 252));
+        static readonly Brush StudyHighlightBg = Frozen(Color.FromRgb(220, 236, 228));
+        static readonly Brush StudySoftRowBg = Frozen(Color.FromRgb(246, 250, 247));
 
         bool StudyOpen { get { return view != null && Part<Grid>("StudyPanel").Visibility == Visibility.Visible; } }
         bool StudySessionOpen { get { return StudyOpen && studyPage == "StudySession"; } }
@@ -131,7 +131,9 @@ namespace Pisces
             Click("RefreshWordbooks", () => LoadWordbookCatalogAsync(true));
             Click("CreateWordbookPlan", CreatePlanFromSelection);
             WireSwitch(Part<CheckBox>("WordbookShuffleCheck"));
-            Click("UseVocabOnlyPlan", () => { WordbookStore.Local.ActivatePlan(null); RefreshSavedPlansList(); });
+            Click("UseVocabOnlyPlan", () => {
+                if (TryChangeWordbookPlan(() => WordbookStore.Local.ActivatePlan(null))) RefreshSavedPlansList();
+            });
             Click("GoChooseNewBook", () => SwitchBooksTab(false));
 
             Part<RadioButton>("TabWordbookCatalog").Checked += delegate { SwitchBooksTab(false); };
@@ -238,7 +240,7 @@ namespace Pisces
                 int remainToday = Math.Max(0, stats.DailyGoal - stats.TodayCount(DateTime.Now));
                 pending += Math.Min(unseen, remainToday);
             }
-            bool expandedSidebar = Part<TextBlock>("BrandText").Visibility == Visibility.Visible;
+            bool expandedSidebar = !Equals(Part<Border>("Sidebar").Tag,"compact");
             var badge = Part<Border>("StudyNavBadge");
             badge.Visibility = pending > 0 && expandedSidebar ? Visibility.Visible : Visibility.Collapsed;
             Part<TextBlock>("StudyNavCount").Text = pending > 99 ? "99+" : pending.ToString(CultureInfo.InvariantCulture);
@@ -277,13 +279,13 @@ namespace Pisces
             activeCard.IsStarred = starred;
             var btn = Part<Button>("StudyCardStarBtn");
             var glyph = Part<System.Windows.Shapes.Path>("StudyStarGlyph");
-            var fill = starred ? Color.FromRgb(244, 198, 104) : Colors.Transparent;
-            var stroke = starred ? Color.FromRgb(161, 109, 44) : Color.FromRgb(118, 109, 128);
+            var fill = starred ? Color.FromRgb(194, 222, 211) : Colors.Transparent;
+            var stroke = starred ? Color.FromRgb(40, 95, 80) : Color.FromRgb(80, 99, 92);
             var previous = (SolidColorBrush)glyph.Fill;
             var brush = new SolidColorBrush(fill);
             glyph.Fill = brush;
             glyph.Stroke = Frozen(stroke);
-            btn.Background = starred ? StudyAmberBg : Brushes.Transparent;
+            btn.Background = starred ? StudyHighlightBg : Brushes.Transparent;
             if (animate && WorkspaceMotion)
             {
                 brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(previous.Color, fill, TimeSpan.FromMilliseconds(185)));
@@ -463,18 +465,18 @@ namespace Pisces
         void FitStudyCard()
         {
             var scroll = Part<ScrollViewer>("StudyCardScroll");
-            if (scroll.ActualWidth <= 0 || scroll.ActualHeight <= 0) return;
-            double room = Math.Min(scroll.ActualWidth / 16, scroll.ActualHeight / 19);
+            double height = Part<Grid>("StudySession").RowDefinitions[1].ActualHeight;
+            if (scroll.ActualWidth <= 0 || height <= 0) return;
+            double room = Math.Min(scroll.ActualWidth / 16, height / 19);
             double wordSize = Math.Max(31, Math.Min(studyMode == StudyModeKind.Quiz ? 45 : 54, 22 + room));
             Part<TextBlock>("StudyHeroWord").FontSize = wordSize;
             Part<Border>("StudyMeaningFrame").MinHeight = studyMode == StudyModeKind.Flashcard ? 16 : 0;
             Part<Border>("StudyContextBox").MinHeight = Math.Max(57, Math.Min(75, 47 + room));
-            double height = scroll.ActualHeight;
             // Anchor the word above center in both flashcard states. Extra content
             // grows downward, so revealing a meaning doesn't pull the whole card up.
             double top = Math.Max(4, Math.Min(24, (height - 275) * .075));
             if (studyMode == StudyModeKind.Flashcard)
-                top = Math.Min(106, 14 + Math.Max(0, height - 300) * .35);
+                top = Math.Min(76, 14 + Math.Max(0, height - 300) * .23);
             var card = Part<StackPanel>("StudyCardRoot");
             var margin = new Thickness(10, Math.Round(top), 10, 12);
             if (card.Margin != margin) card.Margin = margin;
@@ -525,18 +527,18 @@ namespace Pisces
                 AutomationProperties.SetName(planProgress, "词书已学 " + learned + " 词，共 " + plan.TotalCount + " 词");
             }
             Part<TextBlock>("StudyTodayText").Text = today.ToString(CultureInfo.InvariantCulture);
-            Part<TextBlock>("StudyGoalText").Text = today >= goal ? "今日目标已达成" : "/ " + goal + " 词";
+            Part<TextBlock>("StudyGoalText").Text = "/ " + goal;
             Part<TextBlock>("StudyStreakText").Text = streak > 0 ? "连续学习 " + streak + " 天" : "从今天开始";
             Part<TextBlock>("StudyRecordText").Text = masteredCount > 0 ? "已掌握 " + masteredCount + " 词" : "";
             Part<Button>("StudyGoalBtn").ToolTip = "当前目标 " + goal + " 词。点击切换每日目标（10、20、30、50 词）";
-            SetStudyProgress(Part<Border>("StudyTodayBar"), (double)today / goal);
+            DrawStudyTodayProgress(Math.Min(1, (double)today / goal));
 
             int readyCount = dueCount + newCount;
             bool hasAny = all.Length > 0 || (plan != null && plan.TotalCount > 0);
             var queueLabel = Part<TextBlock>("StudyQueueText");
             queueLabel.Text = !hasAny ? "选一本词书，或从生词本添加单词"
                 : readyCount == 0 ? "今天没有待学的词"
-                : "本轮 " + Math.Min(Math.Max(10, goal), readyCount) + " 词";
+                : dueCount + " 待复习 · " + newCount + " 新词";
             queueLabel.ToolTip = readyCount > 0 ? dueCount + " 词待复习 · " + newCount + " 词待新学" : null;
             Part<Button>("StartStudyCards").Content = !hasAny ? "挑选词书  →" : readyCount > 0 ? "开始学习  →" : "开始温习  →";
             Part<Button>("StartStudyQuiz").IsEnabled = hasAny;
@@ -550,6 +552,23 @@ namespace Pisces
                 RenderWeekStrip(stats, localNow);
             }
             UpdateStudyBadge();
+        }
+
+        void DrawStudyTodayProgress(double ratio)
+        {
+            const double radius=22.5;
+            var center=new Point(25.5,25.5);
+            var arc=Part<System.Windows.Shapes.Path>("StudyTodayArc");
+            Part<TextBlock>("StudyPercentText").Text=ratio.ToString("P0",CultureInfo.InvariantCulture).Replace(" ","");
+            if(ratio>=1){arc.Data=new EllipseGeometry(center,radius,radius);return;}
+            if(ratio<=0){arc.Data=null;return;}
+            double angle=2*Math.PI*ratio;
+            var end=new Point(center.X+Math.Sin(angle)*radius,center.Y-Math.Cos(angle)*radius);
+            var shape=new PathFigure {StartPoint=new Point(center.X,center.Y-radius),IsFilled=false};
+            shape.Segments.Add(new ArcSegment(end,new Size(radius,radius),0,ratio>.5,SweepDirection.Clockwise,true));
+            var geometry=new PathGeometry();
+            geometry.Figures.Add(shape);
+            arc.Data=geometry;
         }
 
         static void SetStudyProgress(Border bar, double ratio, bool animate = true)
@@ -629,10 +648,10 @@ namespace Pisces
             int total = Math.Max(1, bNew + bEarly + bMid + bLong + bMaster);
 
             var rows = new[] {
-                Tuple.Create("新词待首学", bNew, Frozen(Color.FromRgb(149, 134, 196))),
-                Tuple.Create("初记（1~2天）", bEarly, Frozen(Color.FromRgb(118, 97, 178))),
-                Tuple.Create("巩固（4~7天）", bMid, Frozen(Color.FromRgb(93, 76, 146))),
-                Tuple.Create("熟悉（15天+）", bLong, Frozen(Color.FromRgb(76, 126, 147))),
+                Tuple.Create("新词待首学", bNew, Frozen(Color.FromRgb(139, 177, 161))),
+                Tuple.Create("初记（1~2天）", bEarly, Frozen(Color.FromRgb(91, 151, 136))),
+                Tuple.Create("巩固（4~7天）", bMid, Frozen(Color.FromRgb(40, 95, 80))),
+                Tuple.Create("熟悉（15天+）", bLong, Frozen(Color.FromRgb(53, 110, 102))),
                 Tuple.Create("已掌握", bMaster, StudyGreenInk)
             };
 
@@ -646,7 +665,7 @@ namespace Pisces
                 grid.Children.Add(new TextBlock { Text = r.Item1, FontSize = 12, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center });
 
                 var track = new Grid { Height = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 8, 0) };
-                track.Children.Add(new Border { Background = Frozen(Color.FromRgb(240, 237, 246)), CornerRadius = new CornerRadius(3) });
+                track.Children.Add(new Border { Background = Frozen(Color.FromRgb(233, 242, 235)), CornerRadius = new CornerRadius(3) });
                 if (r.Item2 > 0)
                 {
                     double ratio = Math.Max(0.04, (double)r.Item2 / total);
@@ -686,7 +705,7 @@ namespace Pisces
                 {
                     Width = 14, Height = barH,
                     CornerRadius = new CornerRadius(4, 4, 2, 2),
-                    Background = val == 0 ? Frozen(Color.FromRgb(239, 236, 246)) : (i == 0 ? Accent : Frozen(Color.FromRgb(166, 152, 206))),
+                    Background = val == 0 ? Frozen(Color.FromRgb(233, 242, 235)) : (i == 0 ? Accent : Frozen(Color.FromRgb(129, 179, 163))),
                     HorizontalAlignment = HorizontalAlignment.Center
                 });
                 col.Children.Add(new TextBlock { Text = label, FontSize = 10.5, Foreground = i == 0 ? Accent : Muted, FontWeight = i == 0 ? FontWeights.SemiBold : FontWeights.Normal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) });
@@ -711,7 +730,7 @@ namespace Pisces
                     Width = 22, Height = 22,
                     CornerRadius = new CornerRadius(11),
                     Margin = new Thickness(3, 0, 0, 0),
-                    Background = studied ? Accent : Frozen(Color.FromRgb(240, 237, 246)),
+                    Background = studied ? Accent : Frozen(Color.FromRgb(233, 242, 235)),
                     BorderBrush = isToday ? Accent : Brushes.Transparent,
                     BorderThickness = new Thickness(isToday && !studied ? 1.5 : 0),
                     ToolTip = d.ToString("MM-dd") + (studied ? " · 已复习 " + count + " 词" : " · 未打卡"),
@@ -931,7 +950,7 @@ namespace Pisces
                 var keycap = new Border
                 {
                     Width = 22, Height = 22, CornerRadius = new CornerRadius(6),
-                    Background = Frozen(Color.FromRgb(240, 237, 246)),
+                    Background = Frozen(Color.FromRgb(233, 242, 235)),
                     Margin = new Thickness(0, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock { Text = (i + 1).ToString(CultureInfo.InvariantCulture), FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Accent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
                 };
@@ -1926,7 +1945,7 @@ namespace Pisces
             return new Border
             {
                 Child = outer,
-                BorderBrush = divider ? Frozen(Color.FromRgb(239, 236, 245)) : Brushes.Transparent,
+                BorderBrush = divider ? Frozen(Color.FromRgb(226, 238, 231)) : Brushes.Transparent,
                 BorderThickness = new Thickness(0, 0, 0, divider ? 1 : 0)
             };
         }
@@ -1971,7 +1990,7 @@ namespace Pisces
             {
                 Child = stack,
                 Background = StudySoftRowBg,
-                BorderBrush = Frozen(Color.FromRgb(231, 226, 241)),
+                BorderBrush = Frozen(Color.FromRgb(210, 228, 218)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(12, 10, 12, 10),
@@ -2173,7 +2192,7 @@ namespace Pisces
             return new Border
             {
                 Child = row,
-                BorderBrush = divider ? Frozen(Color.FromRgb(239, 236, 245)) : Brushes.Transparent,
+                BorderBrush = divider ? Frozen(Color.FromRgb(226, 238, 231)) : Brushes.Transparent,
                 BorderThickness = new Thickness(0, 0, 0, divider ? 1 : 0)
             };
         }
@@ -2266,7 +2285,7 @@ namespace Pisces
         {
             if (view == null) return;
             var plans = WordbookStore.Local.ListSavedPlans();
-            string activeId = VocabStore.Local.GetStats().ActivePlanId;
+            string activeId = WordbookStore.Local.ActivePlanId();
 
             Part<RadioButton>("TabSavedPlans").Content = plans.Length > 0 ? "我的计划存档 (" + plans.Length + ")" : "我的计划存档";
             var host = Part<StackPanel>("SavedPlansList");
@@ -2280,6 +2299,15 @@ namespace Pisces
             empty.Text = "";
             for (int i = 0; i < plans.Length; i++)
                 host.Children.Add(BuildSavedPlanRow(plans[i], plans[i].Id == activeId, i + 1 < plans.Length));
+        }
+
+        bool TryChangeWordbookPlan(Action change)
+        {
+            try { change(); return true; }
+            catch (IOException ex) { Part<TextBlock>("StudyBooksHint").Text = "未能保存词书计划变更。" + ex.Message; }
+            catch (UnauthorizedAccessException) { Part<TextBlock>("StudyBooksHint").Text = "无法写入词书计划，请检查文件权限。"; }
+            catch (InvalidOperationException ex) { Part<TextBlock>("StudyBooksHint").Text = ex.Message; }
+            return false;
         }
 
         FrameworkElement BuildSavedPlanRow(StudyPlanSummary plan, bool isActive, bool divider)
@@ -2302,7 +2330,7 @@ namespace Pisces
                 };
                 confirmDel.Click += delegate {
                     pendingDeletePlanId = null;
-                    WordbookStore.Local.DeletePlanPermanently(plan.Id);
+                    TryChangeWordbookPlan(() => WordbookStore.Local.DeletePlanPermanently(plan.Id));
                     RefreshSavedPlansList();
                 };
                 var cancelDel = new Button { Content = "取消", Padding = new Thickness(10, 5, 10, 5), FontSize = 12 };
@@ -2321,8 +2349,8 @@ namespace Pisces
                     FontSize = 12
                 };
                 mainBtn.Click += delegate {
-                    if (!isActive) WordbookStore.Local.ActivatePlan(plan.Id);
-                    StartStudySession(studyMode, false);
+                    if (isActive || TryChangeWordbookPlan(() => WordbookStore.Local.ActivatePlan(plan.Id)))
+                        StartStudySession(studyMode, false);
                 };
                 var delBtn = new Button
                 {
@@ -2375,7 +2403,7 @@ namespace Pisces
             int total = Math.Max(1, plan.TotalCount);
             double ratio = Math.Min(1.0, (double)plan.LearnedCount / total);
             var barGrid = new Grid { Height = 5, Margin = new Thickness(0, 6, 0, 4), MaxWidth = 280, HorizontalAlignment = HorizontalAlignment.Left, Width = 220 };
-            barGrid.Children.Add(new Border { Background = Frozen(Color.FromRgb(238, 234, 246)), CornerRadius = new CornerRadius(2.5) });
+            barGrid.Children.Add(new Border { Background = Frozen(Color.FromRgb(225, 238, 230)), CornerRadius = new CornerRadius(2.5) });
             if (ratio > 0)
             {
                 var fill = new Grid();
@@ -2396,7 +2424,7 @@ namespace Pisces
             return new Border
             {
                 Child = row,
-                BorderBrush = divider ? Frozen(Color.FromRgb(239, 236, 245)) : Brushes.Transparent,
+                BorderBrush = divider ? Frozen(Color.FromRgb(226, 238, 231)) : Brushes.Transparent,
                 BorderThickness = new Thickness(0, 0, 0, divider ? 1 : 0)
             };
         }

@@ -26,6 +26,8 @@ namespace Pisces
         public AutoMorphMode AutoMorph {get;set;}
         public int ExampleCount { get; set; }
         public bool ShowTokenUsage { get; set; }
+        public bool ReduceDesktopMotion { get; set; }
+        public bool SolidDesktopBackground { get; set; }
         public string FirstLanguage { get; set; }
         public string SecondLanguage { get; set; }
         public bool UseBailianSpeech { get; set; }
