@@ -12,6 +12,7 @@ static class GrammarChecks
     const string WrongIndexed = "\"g\":[[1,1,2],[2,6,1],[7,7,2],[8,10,4]]";
     static MethodInfo create, parse, missingLetDetails;
 
+    [STAThread]
     static int Main(string[] args)
     {
         try { Run(args[0]); return 0; }
@@ -30,6 +31,20 @@ static class GrammarChecks
         var analysis = app.GetType("Pisces.GrammarAnalysis",true);
         parse = analysis.GetMethod("Parse",Members);
         missingLetDetails = analysis.GetMethod("MissingLetDetails",Members);
+        var budget=analysis.GetMethod("OutputBudget",Members);
+        var api=app.GetType("Pisces.ModelApi",true).GetMethod("SetOutputBudget",Members);
+        foreach(string model in new[]{"Gemini","DeepSeek","Doubao","Chat"})
+        {
+            bool google=model=="Gemini";
+            var payload=new System.Collections.Generic.Dictionary<string,object>();
+            var config=new System.Collections.Generic.Dictionary<string,object>{{"thinking_level","low"}};
+            if(google)payload["generation_config"]=config;
+            int limit=(int)budget.Invoke(null,new object[]{25,google,model=="DeepSeek"});
+            api.Invoke(null,new object[]{payload,google,limit});
+            Check(model+" has a bounded grammar budget and preserves thinking configuration",
+                limit>0 && limit<=4096 && (google ? (int)config["max_output_tokens"]==limit &&
+                (string)config["thinking_level"]=="low" : (int)payload["max_tokens"]==limit));
+        }
         CheckBridgeContext(app);
         CheckTranslationCoverage(app);
         CheckDictionaryHeadword(app);
@@ -38,6 +53,24 @@ static class GrammarChecks
         {
             string roles = quoted ? WrongQuoted : WrongIndexed;
             var result = Parse(LetSentence,"{\"s\":1,"+roles+","+Frame+"}",quoted);
+            if(quoted)
+            {
+                var cached=analysis.GetMethod("AsCached",Members).Invoke(result,null);
+                Check("grammar cache reports zero additional usage without mutating the original",
+                    !(bool)Field(result,"Reused") && ((string)analysis.GetMethod("Meter",Members)
+                    .Invoke(cached,new object[]{true})).Contains("入 0 · 出 0"));
+                var bubble=app.GetType("Pisces.TranslationBubble",true);
+                var shared=bubble.GetMethod("AddGrammarRuns",Members);
+                var span=Activator.CreateInstance(shared.GetParameters()[0].ParameterType);
+                var ink=Delegate.CreateDelegate(shared.GetParameters()[3].ParameterType,
+                    app.GetType("Pisces.LensWindow",true).GetMethod("WorkbenchGrammarInk",Members));
+                var parameters=new object[]{span,Input(LetSentence),result,ink,null};
+                var runs=(Array)shared.Invoke(null,parameters);
+                var tip=runs.GetValue(6).GetType().GetProperty("ToolTip");
+                Check("shared WPF renderer shows complement and internal adverbial",
+                    tip.GetValue(runs.GetValue(6),null).ToString().Contains("核心动词") &&
+                    tip.GetValue(runs.GetValue(7),null).ToString().Contains("内部状语"));
+            }
             Check("validated frame repairs the displayed subject, object and complement",
                 Ranges(result,"Groups")=="1-1:2,2-6:3,7-10:9");
             Check("core verb and adverbial stay inside the object complement",
@@ -181,6 +214,18 @@ static class GrammarChecks
         Check("legacy bridge clients can omit the offset",
             (bool)apply.Invoke(null,new object[]{reading,"It stores backups.",null}) &&
             (string)Field(reading,"After")==" backups.");
+        var ceased=Activator.CreateInstance(readingType,true);
+        readingType.GetField("Selection",Members).SetValue(ceased,"ceased");
+        const string bilingual="Pausing ceased to be the default.这种错觉在流媒体平台上很常见。";
+        apply.Invoke(null,new object[]{ceased,bilingual,bilingual.IndexOf("ceased",StringComparison.Ordinal)});
+        trim.Invoke(null,new[]{ceased});
+        Check("a period before a parallel translation ends the lookup context",
+            (string)Field(ceased,"Before")=="Pausing " && (string)Field(ceased,"After")==" to be the default.");
+        var layout=readingType.GetProperty("Layout",Members).GetValue(ceased,null);
+        var retry=(string)layout.GetType().GetMethod("StructuredTranslationInput",Members)
+            .Invoke(layout,new[]{Field(ceased,"Before"),Field(ceased,"After")});
+        Check("a contextual retry isolates the selection from its surroundings",
+            retry=="{\"selected\":[\"ceased\"],\"before\":\"Pausing \",\"after\":\" to be the default.\"}");
     }
 
     static void CheckTranslationCoverage(Assembly app)
@@ -217,6 +262,16 @@ static class GrammarChecks
 
     static void CheckDictionaryHeadword(Assembly app)
     {
+        var readingType=app.GetType("Pisces.Reading",true);
+        var reading=Activator.CreateInstance(readingType,true);
+        readingType.GetField("Selection",Members).SetValue(reading,"alleviate\u200c");
+        var translation=app.GetType("Pisces.Translation",true).GetMethod("Single",Members)
+            .Invoke(null,new[]{reading,"en-zh","减轻",null});
+        readingType.GetField("Result",Members).SetValue(reading,translation);
+        Check("an invisible edge character does not hide the dictionary arrow or IPA",
+            (string)readingType.GetProperty("DictionaryWord",Members).GetValue(reading,null)=="alleviate" &&
+            !String.IsNullOrEmpty((string)translation.GetType().GetProperty("ipa",Members).GetValue(translation,null)));
+
         var dictionary=app.GetType("Pisces.DictionaryEntry",true);
         var parseEntry=dictionary.GetMethod("Parse",Members);
         const string target="submarine's";

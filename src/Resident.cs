@@ -24,7 +24,7 @@ namespace Pisces
         internal Resident(Dispatcher dispatcher,bool background)
         {
             this.dispatcher=dispatcher;
-            icon=Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath);
+            icon=BrandIcons.Tray();
             tray=new Forms.NotifyIcon {Icon=icon,Text=LensWindow.Caption,ContextMenu=new Forms.ContextMenu()};
             Add("打开 Pisces",Command.Open);Add("最近翻译",Command.Recent);Add("Token 用量记录",Command.Usage);
             Add("截图翻译",Command.Snip);Add("翻译已复制的文字",Command.Clipboard);Add("关于与致谢",Command.About);Add("退出",Command.Exit);
@@ -64,6 +64,11 @@ namespace Pisces
         {
             if(window!=null)return window;
             app=new Application();
+            app.DispatcherUnhandledException+=(sender,e)=>{
+                if(!(e.Exception is StudyStorageException))return;
+                e.Handled=true;
+                tray.ShowBalloonTip(6000,"Pisces",e.Exception.Message,Forms.ToolTipIcon.Warning);
+            };
             window=new LensWindow(icon);
             window.ShortcutUnavailable=message=>tray.ShowBalloonTip(6000,"Pisces 快捷键",message,Forms.ToolTipIcon.Warning);
             app.MainWindow=window;

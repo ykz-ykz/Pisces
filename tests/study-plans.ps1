@@ -42,7 +42,7 @@ try {
         $ProductPath = Join-Path $scratch 'Pisces.exe'
         & (Join-Path (Split-Path -Parent $PSScriptRoot) 'build.ps1') -OutputPath $ProductPath
     }
-    $assembly = [Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $ProductPath).Path)
+    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $ProductPath).Path))
     $vocabType = $assembly.GetType('Pisces.VocabStore', $true)
     $bookType = $assembly.GetType('Pisces.WordbookStore', $true)
     $active = $bookType.GetMethod('ActivePlan', $members)
@@ -97,7 +97,113 @@ try {
     } finally { $locked.Dispose() }
     Assert-Check ($null -eq $selection.Invoke($stores.Books, $null)) 'legacy vocabulary-only mode is preserved during migration'
 
+    function Invoke-Store($store,$method,[object[]]$values=@()) {
+        $store.GetType().GetMethod($method,$members).Invoke($store,$values)
+    }
+    function Assert-Locked($path,$action,$message) {
+        $lock=[IO.File]::Open($path,'Open','ReadWrite','None')
+        try {
+            $blocked=$false
+            try { & $action | Out-Null } catch { $blocked=$_.Exception.GetBaseException() -is [IO.IOException] }
+            Assert-Check $blocked $message
+        } finally { $lock.Dispose() }
+    }
+
+    $root = Join-Path $scratch 'faults'
+    $file=Write-Plan $root 'plan-test' 10
+    $brokenRoot=Join-Path $scratch 'broken'
+    [IO.Directory]::CreateDirectory($brokenRoot) | Out-Null
+    $brokenFile=Join-Path $brokenRoot 'words.json'
+    [IO.File]::WriteAllText($brokenFile,'{invalid')
+    $broken=(New-Stores $brokenRoot).Vocab
+    $refused=$false
+    try {Invoke-Store $broken ImportLines @('new,meaning')}catch{$refused=$true}
+    Assert-Check ($refused -and [IO.File]::ReadAllText($brokenFile) -eq '{invalid') 'malformed vocabulary cannot be overwritten'
+    $stores=New-Stores $root
+    $v=$stores.Vocab
+    $words=Join-Path $root 'words.json'
+    [IO.File]::WriteAllText($words,'[{"Key":"apple","Word":"apple"}]')
+    Assert-Locked $words { Invoke-Store $v All } 'busy first read fails explicitly'
+    Assert-Check ((Invoke-Store $v All).Word -eq 'apple') 'next read recovers original vocabulary'
+    Assert-Locked $words { Invoke-Store $v ImportLines @('banana,fruit') } 'blocked save cannot report success'
+    Assert-Check (!(Invoke-Store $v Contains @('banana'))) 'failed save discards uncommitted cache'
+    $null=Invoke-Store $v ImportLines @('banana,fruit')
+    Assert-Check (@(Invoke-Store $v All).Count -eq 2 -and [IO.File]::Exists($words+'.bak')) 'retry preserves both words and a backup'
+    $books=$stores.Books
+    Assert-Locked $file { Invoke-Store $books LoadPlan @('plan-test') } 'busy plan is not treated as missing'
+    Invoke-Store $books ActivatePlan @('plan-test')
+    $cold=New-Stores $root
+    Assert-Locked (Join-Path $root 'active-plan.json') { Invoke-Store $cold.Books ActivePlan } 'locked selector cannot fall back to stale settings'
+    Assert-Check ((Invoke-Store $cold.Books ActivePlan).Id -eq 'plan-test') 'active plan recovers after unlock'
+    $statsFile=Join-Path $root 'stats.json'
+    Assert-Locked $statsFile { Invoke-Store $v RecordReview @('apple',2) } 'statistics write failure interrupts grading'
+    Assert-Check ((Invoke-Store $v Snapshot @('apple')).ReviewCount -eq 0) 'statistics failure rolls back word review'
+    $prior=Invoke-Store $v GetStats
+    $star=Invoke-Store $v Snapshot @('apple')
+    $plan=Invoke-Store $books ActivePlan
+    $oldplan=$plan.Progress['apple']
+    $oldcopy=Invoke-Store $oldplan Clone
+    $stamp=$plan.LastStudiedAt
+    Assert-Locked $file { Invoke-Store $books RecordPlanReview @('plan-test',$star,2) } 'blocked progress save fails explicitly'
+    Assert-Check ((Invoke-Store $books ActivePlan).Progress['apple'].ReviewCount -eq 2) 'failed plan write invalidates changed state'
+    $null=Invoke-Store $books RecordPlanReview @('plan-test',$star,2)
+    $null=Invoke-Store $v RecordReview @('apple',2)
+    Invoke-Store $v RestoreSnapshot @($star)
+    Invoke-Store $books RestorePlanSnapshot @('plan-test','apple',$oldcopy,$stamp)
+    Invoke-Store $v RestoreActivity @($prior)
+    $fresh=New-Stores $root
+    Assert-Check ((Invoke-Store $fresh.Vocab Snapshot @('apple')).ReviewCount -eq 0 -and (Invoke-Store $fresh.Books ActivePlan).Progress['apple'].ReviewCount -eq 2) 'undo restores different notebook and plan histories'
+    $stats=Invoke-Store $fresh.Vocab GetStats
+    Assert-Check ($stats.TotalReviews -eq 0 -and $stats.StreakDays -eq 0 -and !$stats.LastStudyDate) 'undo removes first check-in'
+    $prior.LastStudyDate='2023-01-01'
+    $prior.StreakDays=3
+    $prior.DailyCounts['2023-01-01']=4
+    Invoke-Store $v RecordDailyActivity
+    Invoke-Store $v RestoreActivity @($prior)
+    $stats=Invoke-Store $v GetStats
+    Assert-Check ($stats.LastStudyDate -eq '2023-01-01' -and $stats.DailyCounts['2023-01-01'] -eq 4 -and $stats.StreakDays -eq 3) 'undo restores original date across days'
+    $banana=Invoke-Store $v Snapshot @('banana')
+    $cards=Invoke-Store $books BuildPrioritySession @($v,$false,10,[long]3000000000)
+    $ct=$assembly.GetType('Pisces.StudySessionCard')
+    $outside=$cards | Where-Object {$ct.GetField('Entry',$members).GetValue($_).Key -eq 'banana'}
+    Assert-Check (!$ct.GetField('PlanId',$members).GetValue($outside)) 'unrelated favorite has no plan id'
+    $null=Invoke-Store $books RecordPlanReview @('plan-test',$banana,2)
+    Invoke-Store $v Remove @('banana')
+    Assert-Check (!(Invoke-Store $books ActivePlan).Progress.ContainsKey('banana')) 'removed favorite cannot leak into plan'
+    $null=Invoke-Store $v AddManual @('stay up','remain, "awake"','ipa','context')
+    $review=Invoke-Store $v RecordReview @('stay up',2)
+    $csv=Invoke-Store $v ExportCsv
+    $copy=(New-Stores (Join-Path $scratch 'copy')).Vocab
+    $null=Invoke-Store $copy ImportLines @($csv)
+    $entry=Invoke-Store $copy Snapshot @('stay up')
+    Assert-Check ($entry.Translation -eq 'remain, "awake"' -and $entry.ReviewCount -eq 1 -and $entry.DueAt -eq $review.DueAt -and !(Invoke-Store $copy Contains @('Word'))) 'CSV round trip preserves quotes, phrases and review state'
+    $legacy='Word,IPA,Translation,Context,ExampleEn,ExampleZh,Stage,ReviewCount,Mastered' + [Environment]::NewLine + '"old","","old, word","","","","",5,Yes'
+    $null=Invoke-Store $copy ImportLines @($legacy)
+    Assert-Check ((Invoke-Store $copy Snapshot @('old')).Mastered) 'legacy CSV is readable'
+
+    foreach($name in 'UsageHistory','RecentStore') {
+        $directory=[string](Join-Path $scratch $name)
+        $type=$assembly.GetType("Pisces.$name")
+        $store=[Activator]::CreateInstance($type,$members,$null,@($directory),$null)
+        [IO.File]::WriteAllText($directory,'busy')
+        if($name -eq 'UsageHistory'){
+            $usage=[Activator]::CreateInstance($assembly.GetType('Pisces.Gemini+Usage'),$true)
+            Invoke-Store $store Record @('audit',$usage,$null)
+        } else {
+            $row=[Activator]::CreateInstance($assembly.GetType('Pisces.RecentTranslation'),$true)
+            $row.Id='202601010000000000000-test-audit'
+            Invoke-Store $store Save @($row)
+        }
+        Assert-Check ([IO.File]::Exists($directory+'.pending.json')) "$name persists pending writes"
+        [IO.File]::Delete($directory)
+        $null=[Activator]::CreateInstance($type,$members,$null,@($directory),$null)
+        $null=[Activator]::CreateInstance($type,$members,$null,@($directory),$null)
+        $files=[IO.Directory]::GetFiles($directory)
+        Assert-Check ($files.Count -eq 1 -and [IO.File]::ReadAllLines($files[0]).Length -eq 1 -and ![IO.File]::Exists($directory+'.pending.json')) "$name replays once after restart"
+    }
+
     $root = Join-Path $scratch 'one-archive'
+
     Write-Plan $root 'plan-saved' 10 | Out-Null
     $stores = New-Stores $root
     Assert-Check ($selection.Invoke($stores.Books, $null) -eq 'plan-saved') 'recovers the sole archived plan when no selection was recorded'

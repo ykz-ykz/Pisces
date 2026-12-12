@@ -18,7 +18,7 @@ namespace Pisces
         internal Func<GrammarInput,CancellationToken,Task<GrammarAnalysis>> GenerateGrammar;
         static readonly string[] GrammarRoles = { "其他", "主语", "谓语", "宾语", "补语", "修饰语", "状语", "连接词",
             "主语补足语", "宾语补足语" };
-        static readonly string[] GrammarClauses = { "", "主语从句", "宾语从句", "定语从句", "时间从句", "条件从句",
+        internal static readonly string[] GrammarClauses = { "", "主语从句", "宾语从句", "定语从句", "时间从句", "条件从句",
             "原因从句", "让步从句", "目的从句", "结果从句", "比较从句", "表语从句", "同位语从句", "非谓语结构", "从句" };
         // Separate the main roles by hue. Keep unclassified text and internal modifiers quiet.
         static readonly uint[] GrammarLight = { 0, 0x124f87, 0x0d6043, 0x795000, 0x923253, 0, 0x5841a2, 0x7b421f };
@@ -149,6 +149,8 @@ namespace Pisces
             SetGrammarOpen(true,true);
             if (grammarResult != null)
             {
+                grammarResult=grammarResult.AsCached();
+                RefreshMeter();
                 RenderGrammar(input,grammarResult);
                 ShowGrammarResult(grammarResult.IsSentence);
                 RevealContent(grammarPanel);
@@ -286,7 +288,7 @@ namespace Pisces
             var selectable = new Span();
             grammarSource.Inlines.Add(selectable);
             int[] roles;
-            var words = AddGrammarRuns(selectable,input,result,out roles);
+            var words = AddGrammarRuns(selectable,input,result,RoleInk,out roles);
             var wordSurface = WrapWords(grammarSource,true);
             wordSurface.SelectableText = selectable;
             var sentence = new Grid { Margin = new Thickness(0,0,summaryActions.DesiredSize.Width,0),
@@ -315,6 +317,7 @@ namespace Pisces
                 name.Text = GrammarRoles[kind];
                 name.Foreground = phonetic.Foreground;
                 item.Children.Add(name);
+                guides.BindRole(item,kind,roles,words);
                 legend.Children.Add(item);
             }
             if(legend.Children.Count>0)grammarPanel.Children.Add(legend);
@@ -348,7 +351,7 @@ namespace Pisces
             }
         }
 
-        Run[] AddGrammarRuns(Span target,GrammarInput input,GrammarAnalysis result,out int[] roles)
+        internal static Run[] AddGrammarRuns(Span target,GrammarInput input,GrammarAnalysis result,Func<int,Brush> ink,out int[] roles)
         {
             var words=new Run[input.Tokens.Length];
             roles=new int[words.Length];
@@ -376,7 +379,8 @@ namespace Pisces
                     label+=" · "+(detailRoles[i]==2 ? "核心动词" : "内部"+GrammarRoles[detailRoles[i]]);
                 if (implicitPredicate!=null && i+1>=implicitPredicate.First && i+1<=implicitPredicate.Last)
                     label+=" · 祈使句省略主语 you";
-                words[i]=new Run(token.Text){Foreground=RoleInk(role),ToolTip=label};
+                words[i]=new Run(token.Text){ToolTip=label};
+                var brush=ink(role);if(brush!=null)words[i].Foreground=brush;
                 target.Inlines.Add(words[i]);
                 position=token.End;
             }
@@ -384,13 +388,13 @@ namespace Pisces
             return words;
         }
 
-        static string GrammarSlice(GrammarInput input,int first,int last)
+        internal static string GrammarSlice(GrammarInput input,int first,int last)
         {
             int start=input.Tokens[first-1].Start;
             return input.Text.Substring(start,input.Tokens[last-1].End-start);
         }
 
-        sealed class ClauseGuides : FrameworkElement
+        internal sealed class ClauseGuides : FrameworkElement
         {
             readonly TextBlock text;
             readonly TextRange[] ranges;
@@ -402,14 +406,38 @@ namespace Pisces
                 pen=new Pen(ink,1) { StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round };
                 IsHitTestVisible=false;
             }
+            int highlighted;
+            Run[] activeRuns;
+            internal void BindRole(FrameworkElement item,int kind,int[] roles,Run[] runs)
+            {
+                item.Cursor=System.Windows.Input.Cursors.Hand;
+                item.MouseLeftButtonUp+=(sender,e)=>{
+                    bool deselect=highlighted==kind;
+                    Clear();
+                    if(!deselect)
+                    {
+                        highlighted=kind;
+                        activeRuns=runs.Where((run,i)=>roles[i]==kind).ToArray();
+                        foreach(var run in activeRuns)run.TextDecorations=TextDecorations.Underline;
+                    }
+                    e.Handled=true;
+                };
+            }
             internal void Toggle(int index)
             {
                 if(selected==index){Clear();return;}
+                Clear();
                 selected=index;
                 InvalidateVisual();
             }
             internal void Clear()
             {
+                if(activeRuns!=null)
+                {
+                    foreach(var run in activeRuns)run.ClearValue(Inline.TextDecorationsProperty);
+                    activeRuns=null;
+                    highlighted=0;
+                }
                 if(selected<0)return;
                 selected=-1;
                 InvalidateVisual();

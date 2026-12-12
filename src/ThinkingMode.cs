@@ -58,7 +58,7 @@ namespace Pisces
             switch(protocol)
             {
                 case ThinkingProtocol.Gemini:
-                    payload["generation_config"]=new {thinking_level=mode};
+                    payload["generation_config"]=new Dictionary<string,object>{{"thinking_level",mode}};
                     break;
                 case ThinkingProtocol.Budget:
                     payload["enable_thinking"]=enabled;

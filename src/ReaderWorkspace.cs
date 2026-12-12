@@ -15,8 +15,7 @@ namespace Pisces
         static readonly string[] SettingsSections={"Models","Translation","Appearance","Speech","Keys","About"};
         string settingsSection="Models";
         ReaderScroll settingsScroll;
-        readonly ScaleTransform underlineWidth=new ScaleTransform();
-        readonly TranslateTransform underlinePosition=new TranslateTransform();
+        readonly TranslateTransform sectionPosition=new TranslateTransform();
         Brush frostedDesktop;
         static bool reduceDesktopMotion;
 
@@ -36,10 +35,7 @@ namespace Pisces
             });
             settingsScroll=new ReaderScroll(Part<ScrollViewer>("SettingsScroll"));
             var rail=Part<Grid>("SectionRail");
-            var underline=new TransformGroup();
-            underline.Children.Add(underlineWidth);
-            underline.Children.Add(underlinePosition);
-            Part<Border>("SectionMark").RenderTransform=underline;
+            Part<Border>("SectionMark").RenderTransform=sectionPosition;
             rail.SizeChanged+=delegate {PlaceSectionMark(false);};
             rail.IsVisibleChanged+=delegate {
                 if(rail.IsVisible)Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>PlaceSectionMark(false)));
@@ -50,16 +46,8 @@ namespace Pisces
                 Part<RadioButton>("Tab"+section).Checked+=delegate {ShowSection(section);};
             }
             Part<RadioButton>("TabModels").IsChecked=true;
-            foreach(var name in new[]{"UsagePanel","RecentPanel","StudyPanel","Reader"})
-                Part<Grid>(name).IsVisibleChanged+=delegate {UpdateWorkspace();};
             foreach(var name in new[]{"Home","Reader","StudyPanel","RecentPanel","UsagePanel","SettingsPanel"})
-            {
-                var page=Part<Grid>(name);
-                page.IsVisibleChanged+=delegate {
-                    if(page.IsVisible && IsLoaded && WorkspaceMotion)
-                        page.BeginAnimation(OpacityProperty,Transition(.72,1,180));
-                };
-            }
+                Part<Grid>(name).IsVisibleChanged+=delegate {UpdateWorkspace();};
             SizeChanged+=delegate {FitWorkspace(ActualWidth);};
             Part<Grid>("NavHost").SizeChanged+=delegate {PlaceNavMark(false);};
             FitWorkspace(Width);UpdateWorkspace();
@@ -206,8 +194,10 @@ namespace Pisces
 
         void FitWorkspace(double width)
         {
+            Part<Button>("HeaderRecent").Visibility=width<485?Visibility.Collapsed:Visibility.Visible;
             bool compact=width<715;
             FitStudySidebar(width, false);
+            bool layoutChanged=compact!=Equals(Part<Border>("Sidebar").Tag,"compact");
             Part<Border>("Sidebar").Tag=compact ? "compact" : null;
             foreach(var name in new[]{"NavHome","OpenStudy","OpenRecent","OpenUsage","Config","Pin"})
             {
@@ -216,7 +206,7 @@ namespace Pisces
                 button.Padding=compact ? new Thickness() : new Thickness(12,0,12,0);
             }
             Part<Grid>("Workspace").Margin=width<530 ? new Thickness(12,12,10,10) : new Thickness(26,20,22,14);
-            UpdateStudyBadge();
+            if(layoutChanged)UpdateStudyBadge();
         }
 
         void FitStudySidebar(double width, bool animate)
@@ -240,19 +230,53 @@ namespace Pisces
         {
             var area=Part<Grid>("ReadingArea");
             area.Visibility=editing || RecentOpen || UsageOpen || StudyOpen ? Visibility.Collapsed : Visibility.Visible;
-            string active=editing ? "Config" : UsageOpen ? "OpenUsage" : StudyOpen ? "OpenStudy" :
-                RecentOpen || (Part<Grid>("Reader").Visibility==Visibility.Visible && reading!=workbenchReading) ? "OpenRecent" : "NavHome";
-            foreach(var name in new[]{"NavHome","OpenStudy","OpenRecent","OpenUsage","Config"})
+            // Closing one panel can briefly expose Home. Resolve the destination
+            // once after the command, before WPF lays out and renders the next frame.
+            if(navigationQueued)return;
+            navigationQueued=true;
+            Dispatcher.BeginInvoke(DispatcherPriority.DataBind,new Action(CommitNavigation));
+        }
+
+        bool navigationQueued;
+        Grid currentPage;
+        static readonly string[] navigationOrder={"NavHome","OpenStudy","OpenRecent","OpenUsage","Config"};
+        void CommitNavigation()
+        {
+            navigationQueued=false;
+            if(quitting || Content==null || !IsVisible)return;
+            string destination=editing?"SettingsPanel":UsageOpen?"UsagePanel":StudyOpen?"StudyPanel":
+                RecentOpen?"RecentPanel":Part<Grid>("Reader").Visibility==Visibility.Visible?"Reader":"Home";
+            var page=Part<Grid>(destination);
+            string active=editing?"Config":UsageOpen?"OpenUsage":StudyOpen?"OpenStudy":
+                RecentOpen || (destination=="Reader" && reading!=workbenchReading)?"OpenRecent":"NavHome";
+            if(currentPage==page && navCurrent==active)return;
+
+            int direction=Math.Sign(Array.IndexOf(navigationOrder,active)-Array.IndexOf(navigationOrder,navCurrent));
+            bool animate=currentPage!=null && IsLoaded && WorkspaceMotion && WindowState!=WindowState.Minimized;
+            foreach(var name in navigationOrder)
                 Part<Button>(name).Tag=name==active?"current":null;
-            bool moved=navCurrent!=null && navCurrent!=active;
+            if(currentPage!=page)
+            {
+                if(currentPage!=null){
+                    currentPage.BeginAnimation(OpacityProperty,null);
+                    currentPage.RenderTransform=Transform.Identity;
+                }
+                currentPage=page;
+                if(animate){
+                    var shift=new TranslateTransform();
+                    page.RenderTransform=shift;
+                    if(direction==0)shift.BeginAnimation(TranslateTransform.XProperty,Transition(destination=="Home"?-12:12,0,230));
+                    else shift.BeginAnimation(TranslateTransform.YProperty,Transition(14*direction,0,240));
+                    page.BeginAnimation(OpacityProperty,Transition(.38,1,190));
+                }
+            }
             navCurrent=active;
-            // Let the sidebar finish layout before measuring where the highlight belongs.
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>PlaceNavMark(moved)));
+            PlaceNavMark(animate);
         }
 
         string navCurrent;
         ReaderScroll readerScroll;
-        // One highlight slides between sidebar entries, like the settings tab underline,
+        // One highlight slides between sidebar entries, like the settings tab highlight,
         // instead of each button switching its own background.
         void PlaceNavMark(bool animate)
         {
@@ -265,10 +289,15 @@ namespace Pisces
             mark.Width=button.ActualWidth;mark.Height=button.ActualHeight;
             var move=mark.RenderTransform as TranslateTransform;
             if(move==null || move.IsFrozen){move=new TranslateTransform();mark.RenderTransform=move;}
+            // Layout callbacks should update width without cancelling a slide to the same row.
+            if(mark.Opacity>0 && Math.Abs((double)move.GetAnimationBaseValue(TranslateTransform.YProperty)-at.Y)<.5){
+                move.X=at.X;
+                return;
+            }
             double from=move.Y;
             bool slide=animate && mark.Opacity>0 && IsVisible && WorkspaceMotion && Math.Abs(from-at.Y)>.5;
             move.X=at.X;move.Y=at.Y;
-            move.BeginAnimation(TranslateTransform.YProperty,slide?Transition(from,at.Y,200):null);
+            move.BeginAnimation(TranslateTransform.YProperty,slide?Transition(from,at.Y,240):null);
             mark.Opacity=1;
         }
 
@@ -289,12 +318,12 @@ namespace Pisces
             var offset=new TranslateTransform();
             panel.RenderTransform=offset;
             offset.BeginAnimation(TranslateTransform.XProperty,Transition(Math.Sign(direction)*PeerShift,0));
-            panel.BeginAnimation(OpacityProperty,Transition(.87,1));
+            panel.BeginAnimation(OpacityProperty,Transition(.60,1,175));
         }
 
         // Horizontal travel: switching between siblings moves a little, going a level deeper
         // (or coming back) moves further. Top-level pages rise vertically instead.
-        const double PeerShift=6,DepthShift=12;
+        const double PeerShift=10,DepthShift=12;
         static bool WorkspaceMotion {get {return !reduceDesktopMotion && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;}}
 
         void ApplyDesktopAppearance()
@@ -315,16 +344,18 @@ namespace Pisces
             var rail=Part<Grid>("SectionRail");
             var tab=Part<RadioButton>("Tab"+settingsSection);
             if(!rail.IsVisible || tab.ActualHeight<=0)return;
-            var position=tab.TranslatePoint(new Point(0,tab.ActualHeight-2),rail);
+            var position=tab.TranslatePoint(new Point(0,0),rail);
             // On wrap or resize the marker belongs directly under its new row.
-            animate=animate && Math.Abs(underlinePosition.Y-position.Y)<.5;
-            underlinePosition.Y=position.Y;
-            double previousX=underlinePosition.X,previousWidth=underlineWidth.ScaleX;
+            animate=animate && Math.Abs(sectionPosition.Y-position.Y)<.5;
+            sectionPosition.Y=position.Y;
+            var mark=Part<Border>("SectionMark");
+            mark.Height=tab.ActualHeight;
+            double previousX=sectionPosition.X,previousWidth=mark.Width;
             double width=Math.Max(1,tab.ActualWidth-3);
-            underlinePosition.X=position.X;
-            underlineWidth.ScaleX=width;
-            underlinePosition.BeginAnimation(TranslateTransform.XProperty,animate ? Transition(previousX,position.X) : null);
-            underlineWidth.BeginAnimation(ScaleTransform.ScaleXProperty,animate ? Transition(previousWidth,width) : null);
+            sectionPosition.X=position.X;
+            mark.Width=width;
+            sectionPosition.BeginAnimation(TranslateTransform.XProperty,animate ? Transition(previousX,position.X) : null);
+            mark.BeginAnimation(WidthProperty,animate ? Transition(previousWidth,width) : null);
         }
 
         void FocusSetting(string section,string name)

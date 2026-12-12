@@ -84,16 +84,22 @@ namespace Pisces
             int upper=core.Count(Char.IsUpper),letters=core.Count(Char.IsLetter);
             return upper>=2 && upper*3>=letters*2;
         }
+        internal static string TrimTermEdges(string text)
+        {
+            return Regex.Replace(text??"",@"\A[\s\p{Cf}]+|[\s\p{Cf}]+\z","");
+        }
         internal static bool ShortTerm(string text,string code)
         {
+            text=TrimTermEdges(text);
             if(String.IsNullOrWhiteSpace(text) || text.Length>64)return false;
             if(!Regex.IsMatch(text.Trim(),@"^[\p{L}\p{M}]+(?:[’'‐‑\-][\p{L}\p{M}]+)*(?:\s+[\p{L}\p{M}]+(?:[’'‐‑\-][\p{L}\p{M}]+)*){0,3}[.!?,;:。！？]?$"))return false;
             return code!="zh" && code!="ja" && code!="th" || text.Length<=12;
         }
         internal static string DictionaryTerm(string text,string code)
         {
+            text=TrimTermEdges(text);
             if(String.IsNullOrWhiteSpace(text) || text.Length>80)return null;
-            var word=text.Trim().Trim('“','”','‘','’','\'','"',',','.','!','?',':',';','(',')','，','。','！','？','「','」');
+            var word=TrimTermEdges(text.Trim('“','”','‘','’','\'','"',',','.','!','?',':',';','(',')','，','。','！','？','「','」'));
             if(!Regex.IsMatch(word,@"^\p{L}[\p{L}\p{M}]*(?:['’‐‑\-]\p{L}[\p{L}\p{M}]*)*$"))return null;
             if(code!="zh" && code!="ja" && code!="th")return word;
             try

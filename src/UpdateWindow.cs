@@ -23,7 +23,7 @@ namespace Pisces
         void WireUpdates()
         {
             if(updateHint!=null)Part<TextBlock>("UpdateHint").Text=updateHint;
-            Part<Image>("AboutIcon").Source=Icon;
+            Part<Image>("AboutIcon").Source=(System.Windows.Media.ImageSource)view.Resources["BrandSymbol"];
             Part<TextBlock>("AboutVersion").Text="Windows x64  ·  版本 "+GitHubUpdate.Current;
             ((Hyperlink)view.FindName("ProjectLink")).Click+=delegate {ReleaseHtml.OpenLink(new Uri(GitHubUpdate.Repository));};
             Click("CheckUpdate",()=>CheckUpdates(true));

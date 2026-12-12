@@ -72,7 +72,7 @@ namespace Pisces
             identity.Children.Add(title);
             identity.Children.Add(new TextBox {Text="作者  ykz-ykz",Style=(Style)theme["RecordText"],FontSize=13,Foreground=(Brush)theme["Muted"]});
             var signature=new StackPanel {Orientation=Orientation.Horizontal};
-            signature.Children.Add(new Image {Source=Icon,Width=34,Height=34,Margin=new Thickness(0,0,10,0),VerticalAlignment=VerticalAlignment.Center});
+            signature.Children.Add(new Image {Source=(System.Windows.Media.ImageSource)theme["BrandSymbol"],Width=34,Height=34,Margin=new Thickness(0,0,10,0),VerticalAlignment=VerticalAlignment.Center});
             signature.Children.Add(identity);DockPanel.SetDock(signature,Dock.Left);header.Children.Add(signature);
             var tabs=new StackPanel {Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
             names.Content="项目致谢";terms.Content="开源许可";

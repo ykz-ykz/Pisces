@@ -1243,7 +1243,7 @@ namespace Pisces
             if(copyFeedback.IsEnabled)return;
             string usage=usageLabel;
             if(showTokenUsage && grammarOpened && grammarResult!=null)
-                usage="语法 · "+(grammarResult.Usage==null ? "Token 用量未返回" : grammarResult.Usage.Label(true));
+                usage="语法 · "+grammarResult.Meter(true);
             SetMeter(meterNotice ?? (showTokenUsage ? usage : null),meterNotice==null);
         }
         void SetMeter(string text,bool usage)

@@ -87,9 +87,26 @@ namespace Pisces
         public string Title {get;private set;}
         public string Preview {get;private set;}
         public string Meta {get;private set;}
-        internal RecentChoice(string id,string title,string preview,string meta)
+        public sealed class Excerpt
+        {
+            public string Before {get;private set;}
+            public string Match {get;private set;}
+            public string After {get;private set;}
+            internal Excerpt(string text,string query)
+            {
+                int at=String.IsNullOrEmpty(query)?-1:text.IndexOf(query,StringComparison.OrdinalIgnoreCase);
+                Before=at<0?text:text.Substring(0,at);
+                Match=at<0?"":text.Substring(at,query.Length);
+                After=at<0?"":text.Substring(at+query.Length);
+            }
+        }
+        public Excerpt SourceLine {get;private set;}
+        public Excerpt DetailLine {get;private set;}
+        internal RecentChoice(string id,string title,string preview,string meta,string query=null)
         {
             Id=id;Title=title;Preview=preview;Meta=meta;
+            SourceLine=new Excerpt(preview??"",query);
+            DetailLine=new Excerpt(meta??"",query);
         }
         public override string ToString(){return Title;}
     }
@@ -100,27 +117,53 @@ namespace Pisces
         readonly object gate=new object();
         readonly Dictionary<string,RecentTranslation> unsaved=new Dictionary<string,RecentTranslation>();
         internal event Action<string> Changed;
-        internal RecentStore(string directory){this.directory=directory;}
+        internal RecentStore(string directory)
+        {
+            this.directory=directory;
+            foreach(var row in PendingHistory.Load<RecentTranslation>(directory))
+                if(row!=null && row.Id!=null && IsValidId(row.Id) && Path.GetFileName(row.Id)==row.Id)
+                    unsaved[row.Id]=row;
+            RetryPending();
+        }
         static JavaScriptSerializer Json(){return new JavaScriptSerializer{MaxJsonLength=Int32.MaxValue};}
         internal void Save(RecentTranslation record)
         {
             lock(gate){
-                string file=Path.Combine(directory,record.Id+".json");
-                try{
-                    Directory.CreateDirectory(directory);
-                    File.WriteAllText(file+".tmp",Json().Serialize(record),new UTF8Encoding(false));
-                    if(File.Exists(file))File.Replace(file+".tmp",file,null);
-                    else File.Move(file+".tmp",file);
-                    unsaved.Remove(record.Id);
+                RetryPending();
+                if(!Write(record))
+                {
+                    unsaved[record.Id]=record;
+                    PendingHistory.Save(directory,unsaved.Values);
                 }
-                catch(IOException){unsaved[record.Id]=record;}
-                catch(UnauthorizedAccessException){unsaved[record.Id]=record;}
+                else if(unsaved.Remove(record.Id))PendingHistory.Save(directory,unsaved.Values);
             }
             var notify=Changed;if(notify!=null)notify(record.Id);
         }
+        bool Write(RecentTranslation record)
+        {
+            string file=Path.Combine(directory,record.Id+".json");
+            try{
+                Directory.CreateDirectory(directory);
+                File.WriteAllText(file+".tmp",Json().Serialize(record),new UTF8Encoding(false));
+                if(File.Exists(file))File.Replace(file+".tmp",file,null);
+                else File.Move(file+".tmp",file);
+                return true;
+            }
+            catch(IOException){return false;}
+            catch(UnauthorizedAccessException){return false;}
+        }
+        void RetryPending()
+        {
+            int count=unsaved.Count;
+            if(count==0)return;
+            foreach(var row in unsaved.Values.ToArray())if(Write(row))unsaved.Remove(row.Id);
+            if(count!=unsaved.Count)PendingHistory.Save(directory,unsaved.Values);
+        }
+
         internal string[] Ids()
         {
             lock(gate){
+                RetryPending();
                 var ids=new HashSet<string>(unsaved.Keys);
                 if(Directory.Exists(directory))
                     foreach(string f in Directory.EnumerateFiles(directory,"*.json"))ids.Add(Path.GetFileNameWithoutExtension(f));
@@ -184,7 +227,7 @@ namespace Pisces
             string s=text.Substring(0,Math.Min(max,text.Length));
             return Regex.Replace(s,@"\s+"," ").Trim();
         }
-        static bool TryUtcTime(string stamp,out DateTime time)
+        internal static bool TryUtcTime(string stamp,out DateTime time)
         {
             return DateTime.TryParseExact(stamp,"yyyyMMddHHmmssfffffff",CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out time);
@@ -193,6 +236,7 @@ namespace Pisces
         {
             DateTime from=localDay.Date.ToUniversalTime(),until=localDay.Date.AddDays(1).ToUniversalTime();
             lock(gate){
+                RetryPending();
                 var ids=new HashSet<string>(unsaved.Keys);
                 if(Directory.Exists(directory))
                     for(var date=from.Date;date<until;date=date.AddDays(1))

@@ -9,7 +9,9 @@ namespace Pisces
     {
         // Budget the surrounding material only. Token counts are reported by the model.
         internal const int ExtraBytes = 144;
-        static readonly Regex Endings = new Regex(@"(?:[。！？!?]+|\.(?=\s|$)|…+)[”’""」』）)\]]*",RegexOptions.Compiled);
+        const string AdjacentCjk = @"[\p{IsCJKUnifiedIdeographs}\p{IsHiragana}\p{IsKatakana}“「『]";
+        static readonly Regex Endings = new Regex(@"(?:[。！？!?]+|\.(?=[”’""」』）)\]]*(?:\s|$|"+AdjacentCjk+@"))|…+)[”’""」』）)\]]*",RegexOptions.Compiled);
+        static readonly Regex AttachedText = new Regex(@"\G"+AdjacentCjk,RegexOptions.Compiled);
 
         internal static bool TryApplyBridgeContext(Reading reading,string context,int? offset)
         {
@@ -48,7 +50,8 @@ namespace Pisces
             {
                 if(first>0 && cost+Encoding.UTF8.GetByteCount(text.Substring(breaks[first-1],breaks[first]-breaks[first-1]))<=ExtraBytes)
                     left=text.Substring(breaks[first-1],start-breaks[first-1]);
-                else if(last+1<breaks.Count && cost+Encoding.UTF8.GetByteCount(text.Substring(breaks[last],breaks[last+1]-breaks[last]))<=ExtraBytes)
+                else if(last+1<breaks.Count && !AttachedText.IsMatch(text,breaks[last]) &&
+                    cost+Encoding.UTF8.GetByteCount(text.Substring(breaks[last],breaks[last+1]-breaks[last]))<=ExtraBytes)
                     right=text.Substring(end,breaks[last+1]-end);
             }
             int leftBudget=Math.Max(ExtraBytes/2,ExtraBytes-Encoding.UTF8.GetByteCount(right));

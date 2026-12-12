@@ -39,6 +39,7 @@ namespace Pisces
         // Duplication. A window excluded from it is invisible to anyone watching through
         // them, so automatic capture prefers magnification on the primary display
         // while a sharing tool runs. Secondary displays are handled separately.
+        internal static bool NeedsViewerWatch {get{return mode!=GlassMode.Off && (CaptureMode)captureMode==CaptureMode.Auto && DesktopDuplication.Supported;}}
         internal static bool Duplication
         {
             get

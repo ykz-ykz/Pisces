@@ -248,6 +248,26 @@ namespace Pisces
         internal readonly bool ImplicitSubject;
         internal Gemini.Usage Usage;
         internal int Attempts;
+        internal bool Reused;
+        internal GrammarAnalysis AsCached()
+        {
+            if(Reused)return this;
+            var copy=(GrammarAnalysis)MemberwiseClone();
+            copy.Reused=true;
+            return copy;
+        }
+
+        internal string Meter(bool compact)
+        {
+            return Reused ? Gemini.Usage.LocalReuse(Usage==null?null:Usage.ModelId)
+                : Usage==null ? "Token 用量未返回" : Usage.Label(compact);
+        }
+
+        internal static int OutputBudget(int count,bool google,bool deepSeek)
+        {
+            int baseCost=google?1024:deepSeek?192:384;
+            return Math.Min(4096,Math.Max(deepSeek?384:640,baseCost+count*(deepSeek?12:16)));
+        }
 
         GrammarAnalysis(bool sentence,Span[] groups,Span[] clauses,Expression[] phrases,Span[] complementDetails,bool implicitSubject)
         {
@@ -269,7 +289,7 @@ namespace Pisces
             bool hasBlank=input.Tokens.Any(word=>word.Text.Length>1 && word.Text[0]=='_');
             bool likelyNested=input.Language=="en" && EnglishClauseCue.Matches(input.Text).Count>1;
             // Bound even a provider that ignores the non-thinking setting, allowing room for nested spans.
-            int? maxOutput=deepSeek && !profile.IsGoogle ? (int?)Math.Max(384,192+input.Tokens.Length*12) : null;
+            int? maxOutput=OutputBudget(input.Tokens.Length,profile.IsGoogle,deepSeek);
             Gemini.Usage previous = null;
             GrammarAnalysis withOuterRoles=null;
             for (int attempt=1;;attempt++)

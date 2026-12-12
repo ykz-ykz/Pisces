@@ -140,6 +140,13 @@ namespace Pisces
             int open=text.IndexOf('{'),close=text.LastIndexOf('}');
             return open>=0 && close>open ? text.Substring(open,close-open+1).Trim() : text;
         }
+        internal static void SetOutputBudget(Dictionary<string,object> payload,bool google,int limit)
+        {
+            if(!google){payload["max_tokens"]=limit;return;}
+            if(!payload.ContainsKey("generation_config"))payload["generation_config"]=new Dictionary<string,object>();
+            ((Dictionary<string,object>)payload["generation_config"])["max_output_tokens"]=limit;
+        }
+
         internal static async Task<Gemini.Answer> Request(object input,string instruction,object schema,ApiProfile profile,CancellationToken token,string activity,bool conversation=false,string chatFormat=null,string thinkingMode=null,int? maxOutputTokens=null)
         {
             var json=Json();
@@ -157,9 +164,10 @@ namespace Pisces
                 if(conversation) messages.AddRange((IEnumerable<object>)input);
                 else messages.Add(new {role="user",content=input});
                 payload=new Dictionary<string,object>{{"model",profile.Model},{"messages",messages}};
-                if(maxOutputTokens.HasValue)payload["max_tokens"]=maxOutputTokens.Value;
+
             }
             ThinkingMode.Apply(profile,payload,thinkingMode);
+            if(maxOutputTokens.HasValue)SetOutputBudget(payload,profile.IsGoogle,maxOutputTokens.Value);
             token.ThrowIfCancellationRequested();
             var usage=new Gemini.Usage {ModelId=profile.Model};
             string status=null;

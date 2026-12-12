@@ -61,7 +61,14 @@ namespace Pisces
         {
             if(!String.IsNullOrWhiteSpace(before) || !String.IsNullOrWhiteSpace(after))
                 return StudyEmphasis.Replace(MarkedContext(before,after),"$1");
-            return new JavaScriptSerializer().Serialize(new { selected=Cells.Select(cell=>StudyEmphasis.Replace(cell,"$1")).ToArray() });
+            return StructuredTranslationInput(null,null);
+        }
+        internal string StructuredTranslationInput(string before,string after)
+        {
+            var data=new Dictionary<string,object>{{"selected",Cells.Select(cell=>StudyEmphasis.Replace(cell,"$1")).ToArray()}};
+            if(!String.IsNullOrWhiteSpace(before))data["before"]=StudyEmphasis.Replace(before,"$1");
+            if(!String.IsNullOrWhiteSpace(after))data["after"]=StudyEmphasis.Replace(after,"$1");
+            return new JavaScriptSerializer().Serialize(data);
         }
     }
 

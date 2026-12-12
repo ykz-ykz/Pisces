@@ -9,6 +9,12 @@ using System.Web.Script.Serialization;
 
 namespace Pisces
 {
+    internal sealed class StudyStorageException : IOException
+    {
+        internal StudyStorageException(string file, Exception reason)
+            : base("无法读写学习数据 " + Path.GetFileName(file) + "，请检查文件占用或磁盘空间后重试。", reason) { }
+    }
+
     internal sealed class VocabSense
     {
         public string Pos { get; set; }
@@ -129,7 +135,7 @@ namespace Pisces
         public string ActivePlanId { get; set; }
         public Dictionary<string, int> DailyCounts { get; set; }
 
-        internal StudyStats()
+        public StudyStats()
         {
             DailyGoal = 20;
             AutoSpeak = true;
@@ -303,71 +309,54 @@ namespace Pisces
         void EnsureLoaded()
         {
             if (cache != null) return;
-            cache = new Dictionary<string, VocabEntry>(StringComparer.Ordinal);
-            try
+            var words = new Dictionary<string,VocabEntry>(StringComparer.Ordinal);
+            var items = ReadData(wordsPath, new VocabEntry[0]);
+            foreach (var item in items)
             {
-                if (File.Exists(wordsPath))
-                {
-                    var items = Json().Deserialize<VocabEntry[]>(File.ReadAllText(wordsPath, Encoding.UTF8));
-                    if (items != null)
-                    {
-                        foreach (var item in items)
-                        {
-                            if (item == null) continue;
-                            string key = NormalizeKey(item.Key ?? item.Word);
-                            if (key == null) continue;
-                            item.Key = key;
-                            if (String.IsNullOrWhiteSpace(item.Word)) item.Word = key;
-                            if (item.EaseFactor <= 0) item.EaseFactor = 2.5;
-                            cache[key] = item;
-                        }
-                    }
-                }
+                string key = item == null ? null : NormalizeKey(item.Key ?? item.Word);
+                if (key == null) throw new StudyStorageException(wordsPath,new InvalidDataException());
+                item.Key = key;
+                if (String.IsNullOrWhiteSpace(item.Word)) item.Word = key;
+                if (item.EaseFactor <= 0) item.EaseFactor = 2.5;
+                words[key] = item;
             }
-            catch { }
+            statsCache = ReadData(statsPath,new StudyStats());
+            if (statsCache.DailyGoal <= 0) statsCache.DailyGoal = 20;
+            if (statsCache.DailyCounts == null) statsCache.DailyCounts = new Dictionary<string,int>();
+            cache = words;
+        }
 
-            statsCache = new StudyStats();
+        static T ReadData<T>(string path,T initial) where T:class
+        {
             try
             {
-                if (File.Exists(statsPath))
-                {
-                    var loaded = Json().Deserialize<StudyStats>(File.ReadAllText(statsPath, Encoding.UTF8));
-                    if (loaded != null)
-                    {
-                        if (loaded.DailyGoal <= 0) loaded.DailyGoal = 20;
-                        if (loaded.DailyCounts == null) loaded.DailyCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-                        statsCache = loaded;
-                    }
-                }
+                var data = Json().Deserialize<T>(File.ReadAllText(path,Encoding.UTF8));
+                if (data == null) throw new InvalidDataException();
+                return data;
             }
-            catch { }
+            catch (FileNotFoundException) { return initial; }
+            catch (DirectoryNotFoundException) { return initial; }
+            catch (Exception ex) { throw new StudyStorageException(path,ex); }
+        }
+
+        void Persist(string file,object data)
+        {
+            try { WordbookStore.WriteJson(file,data); }
+            catch (Exception ex)
+            {
+                // Never report an in-memory mutation as committed. Reload on the next operation.
+                cache = null;
+                statsCache = null;
+                throw new StudyStorageException(file,ex);
+            }
         }
 
         void SaveWordsLocked()
         {
-            try
-            {
-                Directory.CreateDirectory(directory);
-                string tmp = wordsPath + ".tmp";
-                File.WriteAllText(tmp, Json().Serialize(cache.Values.OrderByDescending(v => v.AddedAt).ToArray()), new UTF8Encoding(false));
-                if (File.Exists(wordsPath)) File.Replace(tmp, wordsPath, null);
-                else File.Move(tmp, wordsPath);
-            }
-            catch { }
+            Persist(wordsPath,cache.Values.OrderByDescending(v=>v.AddedAt).ToArray());
         }
 
-        void SaveStatsLocked()
-        {
-            try
-            {
-                Directory.CreateDirectory(directory);
-                string tmp = statsPath + ".tmp";
-                File.WriteAllText(tmp, Json().Serialize(statsCache), new UTF8Encoding(false));
-                if (File.Exists(statsPath)) File.Replace(tmp, statsPath, null);
-                else File.Move(tmp, statsPath);
-            }
-            catch { }
-        }
+        void SaveStatsLocked() { Persist(statsPath,statsCache); }
 
         void Notify()
         {
@@ -488,19 +477,29 @@ namespace Pisces
             Notify();
         }
 
-        internal void RevertDailyActivity()
+        // Only restore activity counters. Settings may have changed since grading.
+        internal void RestoreActivity(StudyStats before)
         {
-            lock (gate)
+            lock(gate)
             {
                 EnsureLoaded();
-                string today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                int cur;
-                if (statsCache.DailyCounts != null && statsCache.DailyCounts.TryGetValue(today, out cur) && cur > 0)
-                    statsCache.DailyCounts[today] = cur - 1;
-                if (statsCache.TotalReviews > 0) statsCache.TotalReviews--;
+                statsCache.TotalReviews=before.TotalReviews;
+                statsCache.LastStudyDate=before.LastStudyDate;
+                statsCache.StreakDays=before.StreakDays;
+                statsCache.DailyCounts=new Dictionary<string,int>(before.DailyCounts);
                 SaveStatsLocked();
             }
             Notify();
+        }
+
+        internal VocabEntry Snapshot(string key)
+        {
+            lock(gate)
+            {
+                EnsureLoaded();
+                VocabEntry entry;
+                return cache.TryGetValue(NormalizeKey(key),out entry) ? entry.Clone() : null;
+            }
         }
 
         internal bool ToggleFromEntry(VocabEntry entry)
@@ -570,7 +569,7 @@ namespace Pisces
             return counts;
         }
 
-        internal void RestoreSnapshot(VocabEntry previous, bool revertTodayReview)
+        internal void RestoreSnapshot(VocabEntry previous)
         {
             if (previous == null) return;
             string key = NormalizeKey(previous.Key ?? previous.Word);
@@ -580,15 +579,6 @@ namespace Pisces
                 EnsureLoaded();
                 cache[key] = previous.Clone();
                 SaveWordsLocked();
-                if (revertTodayReview)
-                {
-                    string today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    int cur;
-                    if (statsCache.DailyCounts != null && statsCache.DailyCounts.TryGetValue(today, out cur) && cur > 0)
-                        statsCache.DailyCounts[today] = cur - 1;
-                    if (statsCache.TotalReviews > 0) statsCache.TotalReviews--;
-                    SaveStatsLocked();
-                }
             }
             Notify();
         }
@@ -616,6 +606,48 @@ namespace Pisces
             if (changed) Notify();
         }
 
+        const string CsvHeader="Word,IPA,Translation,Context,ExampleEn,ExampleZh,Stage,ReviewCount,Mastered";
+        static VocabEntry ParseExport(string line,long now,bool full)
+        {
+            // Pisces writes one record per line, escaping embedded quotes by doubling them.
+            var fields=new List<string>();
+            var field=new StringBuilder();
+            bool quoted=false;
+            for(int i=0;i<line.Length;i++)
+            {
+                char c=line[i];
+                if(c=='"')
+                {
+                    if(quoted && i+1<line.Length && line[i+1]=='"'){field.Append(c);i++;}
+                    else quoted=!quoted;
+                }
+                else if(c==',' && !quoted){fields.Add(field.ToString());field.Clear();}
+                else field.Append(c);
+            }
+            fields.Add(field.ToString());
+            int reviews;
+            if(quoted || fields.Count!=(full?10:9) || !Int32.TryParse(fields[7],out reviews) ||
+                reviews<0 || NormalizeKey(fields[0])==null)return null;
+            if(full)
+            {
+                VocabEntry entry;
+                try { entry=Json().Deserialize<VocabEntry>(fields[9]); }
+                catch(ArgumentException){return null;}
+                catch(InvalidOperationException){return null;}
+                catch(FormatException){return null;}
+                catch(OverflowException){return null;}
+                if(entry==null || NormalizeKey(entry.Word)!=NormalizeKey(fields[0]) || entry.Stage<0 ||
+                    entry.Stage>7 || entry.ReviewCount<0 || entry.DueAt<0 || entry.DueAt>253402300799L)return null;
+                entry.Key=NormalizeKey(entry.Word);
+                return entry;
+            }
+            bool mastered=fields[8]=="Yes";
+            return new VocabEntry {Word=fields[0],Key=NormalizeKey(fields[0]),Ipa=fields[1],Translation=fields[2],
+                Context=fields[3],ExampleEn=fields[4],ExampleZh=fields[5],ReviewCount=reviews,Mastered=mastered,
+                AddedAt=now,DueAt=now,EaseFactor=2.5,Stage=mastered?7:fields[6]=="长期记忆"?6:
+                    fields[6]=="较熟悉"?4:fields[6]=="巩固中"?2:reviews>0?1:0};
+        }
+
         internal Tuple<int, int, int> ImportLines(string rawText)
         {
             int added = 0, updated = 0, skipped = 0;
@@ -625,10 +657,21 @@ namespace Pisces
             lock (gate)
             {
                 EnsureLoaded();
-                foreach (var raw in lines)
+                string header=lines[0].Trim().TrimStart('\ufeff');
+                bool full=header==CsvHeader+",PiscesEntry";
+                bool exported=full || header==CsvHeader;
+                foreach (var raw in lines.Skip(exported?1:0))
                 {
                     string line = raw.Trim();
                     if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                    if(exported)
+                    {
+                        var item=ParseExport(line,now,full);
+                        if(item==null || cache.ContainsKey(item.Key)){skipped++;continue;}
+                        cache.Add(item.Key,item);
+                        added++;
+                        continue;
+                    }
                     string wordPart, meaningPart = null;
                     int tab = line.IndexOf('\t');
                     if (tab > 0)
@@ -686,7 +729,7 @@ namespace Pisces
         internal string ExportCsv()
         {
             var sb = new StringBuilder();
-            sb.AppendLine("Word,IPA,Translation,Context,ExampleEn,ExampleZh,Stage,ReviewCount,Mastered");
+            sb.AppendLine(CsvHeader+",PiscesEntry");
             foreach (var w in All())
             {
                 sb.Append(Csv(w.Word)).Append(',')
@@ -697,7 +740,8 @@ namespace Pisces
                   .Append(Csv(w.ExampleZh)).Append(',')
                   .Append(Csv(w.StageLabel())).Append(',')
                   .Append(w.ReviewCount).Append(',')
-                  .Append(w.Mastered ? "Yes" : "No").AppendLine();
+                  .Append(w.Mastered ? "Yes" : "No").Append(',')
+                  .Append(Csv(Json().Serialize(w))).AppendLine();
             }
             return sb.ToString();
         }
@@ -1011,7 +1055,13 @@ namespace Pisces
                 StudyScheduler.ApplyReview(item, rating, now);
                 statsCache.RecordReview(DateTime.Now);
                 SaveWordsLocked();
-                SaveStatsLocked();
+                try { SaveStatsLocked(); }
+                catch (StudyStorageException)
+                {
+                    try { File.Replace(wordsPath+".bak",wordsPath,null); }
+                    catch(Exception ex) { throw new StudyStorageException(wordsPath,ex); }
+                    throw;
+                }
                 updated = item.Clone();
             }
             Notify();

@@ -354,7 +354,9 @@ namespace Pisces
             bool allowed=CanStarWord();
             starAction.Visibility=allowed ? Visibility.Visible : Visibility.Collapsed;
             if(!allowed)return;
-            bool starred=VocabStore.Local.Contains(reading.VocabularyText);
+            bool starred;
+            try { starred=VocabStore.Local.Contains(reading.VocabularyText); }
+            catch(StudyStorageException ex){starAction.ToolTip=ex.Message;starGlyph.Fill=Brushes.Transparent;return;}
             if(starred)
             {
                 var brush=SystemParameters.HighContrast ? SystemColors.HighlightBrush : StarGold;
@@ -373,7 +375,14 @@ namespace Pisces
         void ToggleStarWord()
         {
             if(!CanStarWord())return;
-            bool added=VocabStore.Local.ToggleFromReading(reading);
+            bool added;
+            try { added=VocabStore.Local.ToggleFromReading(reading); }
+            catch(StudyStorageException)
+            {
+                SetMeter("生词本读写失败，请重试",false);
+                copyFeedback.Stop();copyFeedback.Start();
+                return;
+            }
             UpdateStarButton();
             if(motion)
             {

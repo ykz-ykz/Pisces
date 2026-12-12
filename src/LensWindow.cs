@@ -66,16 +66,8 @@ namespace Pisces
             catch { startupNotice="无法读取账户设置，请打开设置重新配置。"; }
             speech.Configure(preferences);
             GlassQuality.Configure(preferences.Glass,preferences.Capture);
-            // Watch for screen sharing tools: they cannot see windows hidden from duplication.
-            var viewerCheck=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background){Interval=TimeSpan.FromSeconds(4)};
-            viewerCheck.Tick+=delegate {
-                System.Threading.Tasks.Task.Run(delegate {
-                    if(GlassQuality.RefreshViewers())Dispatcher.BeginInvoke(new Action(BackdropSampler.RefreshDuplicationExclusion));
-                });
-            };
-            GlassQuality.RefreshViewers();
-            viewerCheck.Start();
-            Icon = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            InitializeDesktopShell();
+            Icon = BrandIcons.WindowImage();
         }
         internal void TrayCommand(Resident.Command command)
         {
@@ -144,6 +136,7 @@ namespace Pisces
             paper=Part<StackPanel>("Paper");
             question=Part<TextBox>("Question");
             status=Part<TextBlock>("Status");
+            WireDesktopShell();
             WireWorkspace();
             WireWorkbench();
             WireUpdates();
@@ -184,6 +177,7 @@ namespace Pisces
             PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
                 if (e.Key == Key.Tab) Tag = true;
                 if(e.Key==Key.Escape && CloseTranslationCommands()){e.Handled=true;return;}
+                if(HandleSearchKey(e)){e.Handled=true;return;}
                 if(StudyOpen){
                     HandleStudyKey(e);
                     return;
@@ -321,7 +315,7 @@ namespace Pisces
             if (quitting) return;
             EnsureWorkspace();
             Show();
-            WindowState = WindowState.Normal;
+            if(WindowState==WindowState.Minimized)SystemCommands.RestoreWindow(this);
             if (nearCursor)
             {
                 // Place in physical pixels so monitors with different scale factors share one coordinate system.
@@ -460,8 +454,10 @@ namespace Pisces
             if(parent==null && !adjacent.IsEmpty)parent=open[Array.IndexOf(occupied,adjacent)];
             popup.OpenedFrom=parent;
             bubbleOrder.Add(popup);
+            SyncViewerWatch();
             popup.Closed+=delegate {
                 bubbleOrder.Remove(popup);
+                SyncViewerWatch();
                 foreach(var child in bubbleOrder)if(child.OpenedFrom==popup)child.OpenedFrom=null;
             };
         }
@@ -1123,6 +1119,7 @@ namespace Pisces
                 preferences = next;
                 ApplyDesktopAppearance();
                 GlassQuality.Configure(preferences.Glass,preferences.Capture);
+                SyncViewerWatch();
                 speech.Configure(preferences);
                 foreach(var popup in bubbles.Keys){popup.AutoMorph=preferences.AutoMorph;popup.ExampleCount=preferences.ExampleCount;popup.SetShowTokenUsage(preferences.ShowTokenUsage);}
                 UpdateControls();
@@ -1162,6 +1159,7 @@ namespace Pisces
         }
         protected override void OnClosed(EventArgs e)
         {
+            viewerWatch.Stop();
             shortcutRetry.Stop();
             StopShortcutRecording();
             updateLifetime.Cancel();

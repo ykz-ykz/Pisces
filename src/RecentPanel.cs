@@ -26,6 +26,7 @@ namespace Pisces
 
         void WireRecent()
         {
+            WireSearch("RecentSearch",StartHistoryQuery);
             Click("OpenRecent",OpenRecent);
             Click("CloseRecent",CloseRecent);
             Click("Resume",delegate{CloseRecent();ShowReader();});
@@ -44,8 +45,12 @@ namespace Pisces
         void OnRecentListScroll(object sender,ScrollChangedEventArgs e)
         {
             if(!RecentOpen || recentChoice!=null || recentLoadingMore)return;
-            if(recentLoadedCount>=recentAllIds.Length)return;
             if(e.ExtentHeight<=0)return;
+            if(filteredHistory!=null){
+                if(e.VerticalOffset+e.ViewportHeight>=e.ExtentHeight-140)AppendHistoryPage();
+                return;
+            }
+            if(recentLoadedCount>=recentAllIds.Length)return;
             if(e.VerticalOffset+e.ViewportHeight>=e.ExtentHeight-140)
                 LoadMoreRecent();
         }
@@ -56,7 +61,7 @@ namespace Pisces
             if(RecentOpen){if(recentChoice!=null)BackInRecent();return;}
             Part<Grid>("RecentPanel").Visibility=Visibility.Visible;
             Part<Button>("Resume").Visibility=reading!=null?Visibility.Visible:Visibility.Collapsed;
-            Part<TextBlock>("RecentListStatus").Text="正在读取…";
+            Part<TextBlock>("RecentListStatus").Text="";
             RecentStore.Local.Changed+=RecentChanged;
             RefreshRecentList();
             Part<Button>("CloseRecent").Focus();
@@ -66,7 +71,8 @@ namespace Pisces
             if(!Dispatcher.HasShutdownStarted)Dispatcher.BeginInvoke(new Action(delegate {
                 if(!RecentOpen)return;
                 if(recentChoice!=null && recentChoice.Id==id)LoadRecentDetail(recentChoice);
-                UpdateOrInsertRecentRow(id);
+                InvalidateHistoryFilter();
+                if(HasHistoryQuery)StartHistoryQuery();else UpdateOrInsertRecentRow(id);
             }));
         }
         async void UpdateOrInsertRecentRow(string id)
@@ -86,10 +92,21 @@ namespace Pisces
             int revision=++recentListRevision;
             recentLoadingMore=false;
             var status=Part<TextBlock>("RecentListStatus");
+            // Keep quick disk reads invisible, including when leaving mid-load.
+            var delay=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(160)};
+            delay.Tick+=delegate {
+                delay.Stop();
+                if(revision==recentListRevision && RecentOpen && recentRows.Count==0){
+                    status.Text="正在读取…";
+                    RevealWorkspace(status,0,4);
+                }
+            };
+            if(recentRows.Count==0)delay.Start();
             try{
                 var ids=await Task.Run(()=>RecentStore.Local.Ids());
                 if(revision!=recentListRevision || !RecentOpen)return;
                 recentAllIds=ids;
+                Part<TextBlock>("RecentCount").Text=ids.Length.ToString("N0")+" 条";
                 if(ids.Length==0){
                     recentRows.Clear();
                     recentLoadedCount=0;
@@ -98,14 +115,18 @@ namespace Pisces
                 }
                 var firstBatch=await Task.Run(()=>RecentStore.Local.LoadBatch(ids,0,RecentBatchSize));
                 if(revision!=recentListRevision || !RecentOpen)return;
+                bool delayed=status.Text=="正在读取…";
                 status.Text="";
                 recentRows=new ObservableCollection<RecentChoice>(firstBatch);
                 recentLoadedCount=Math.Min(ids.Length,RecentBatchSize);
-                Part<ListBox>("RecentRecords").ItemsSource=recentRows;
+                var list=Part<ListBox>("RecentRecords");
+                list.ItemsSource=recentRows;
+                if(recentRows.Count>0)list.ScrollIntoView(recentRows[0]);
+                if(delayed && list.IsVisible)RevealWorkspace(list,0,6);
             }catch(Exception ex){
                 if(!RecentStore.ReadFailure(ex))throw;
                 if(revision==recentListRevision)status.Text="暂时无法读取翻译记录。";
-            }
+            }finally{delay.Stop();}
         }
         async void LoadMoreRecent()
         {
@@ -295,6 +316,10 @@ namespace Pisces
         void CloseRecent()
         {
             if(!RecentOpen)return;
+            CancelHistoryQuery();
+            InvalidateHistoryFilter();
+            Part<TextBox>("RecentSearch").Clear();
+            Part<TextBlock>("RecentCount").Text="";
             recentListRevision++;
             recentLoadingMore=false;
             RecentStore.Local.Changed-=RecentChanged;

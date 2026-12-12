@@ -112,7 +112,7 @@ namespace Pisces
         // Read just one initial-letter bucket, without keeping a dictionary resident in the tray.
         public static string Lookup(string text)
         {
-            var match = Regex.Match(text.Trim(), @"^[\p{P}\s]*?([a-zA-Z]+(?:['’\-][a-zA-Z]+)*)[\p{P}\s]*$");
+            var match = Regex.Match(LanguageRouting.TrimTermEdges(text), @"^[\p{P}\s]*?([a-zA-Z]+(?:['’\-][a-zA-Z]+)*)[\p{P}\s]*$");
             if (!match.Success) return null;
             string word = match.Groups[1].Value.ToLowerInvariant().Replace('’', '\'');
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Pisces.IPA"))

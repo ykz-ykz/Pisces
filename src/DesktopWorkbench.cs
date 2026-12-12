@@ -29,6 +29,11 @@ namespace Pisces
             Click("HomeTranslate",async delegate {await TranslateWorkbench();});
             Click("HomeGrammar",async delegate {await ToggleWorkbenchGrammar();});
             Click("HomePaste",PasteWorkbench);
+            Click("HomeClear",delegate {
+                source.SelectAll();
+                source.SelectedText=String.Empty;
+                source.Focus();
+            });
             Click("HomeCopy",delegate {
                 if(WorkbenchMatchesInput && workbenchReading.Result!=null)
                     SetWorkbenchFeedback(CopyText(workbenchReading.Result.Plain));
@@ -63,6 +68,11 @@ namespace Pisces
             var pair=Part<Grid>("WorkbenchPair");
             var result=Part<Border>("WorkbenchResultPane");
             bool stack=pair.ActualWidth<385;
+            Part<Button>("HomeModel").MaxWidth=Math.Max(68,Math.Min(228,pair.ActualWidth-140));
+            Part<TextBlock>("HomeModelId").MaxWidth=Math.Min(154,Part<Button>("HomeModel").MaxWidth-32);
+            double height=stack ? 84 : Math.Max(96,Math.Min(145,Math.Round(pair.ActualWidth*.21)));
+            Part<TextBox>("HomeSource").Height=height;
+            Part<TextBox>("HomeOutput").Height=height;
             if((Grid.GetRow(result)==1)==stack)return;
             Grid.SetColumnSpan(Part<StackPanel>("WorkbenchSourcePane"),stack ? 2 : 1);
             Grid.SetRow(result,stack ? 1 : 0);
@@ -128,6 +138,8 @@ namespace Pisces
             submit.Content=busy ? "翻译中…" : "翻译  →";
             Part<Button>("HomeCopy").IsEnabled=done;
             Part<Button>("HomeDetail").Visibility=done ? Visibility.Visible : Visibility.Collapsed;
+            Part<Button>("HomeClear").Visibility=input.Text.Length==0 ? Visibility.Collapsed : Visibility.Visible;
+            Part<TextBlock>("HomeLength").Text=input.Text.Length==0 ? "" : input.Text.Length.ToString("N0")+" / 30,000";
             Part<TextBlock>("HomeSourceHint").Visibility=input.Text.Length==0 ? Visibility.Visible : Visibility.Collapsed;
             Part<TextBlock>("HomeOutputHint").Visibility=done ? Visibility.Collapsed : Visibility.Visible;
             string answer=done ? workbenchReading.Result.Plain : "";
@@ -149,7 +161,7 @@ namespace Pisces
 
         async void RefreshWorkbenchHistory()
         {
-            if(quitting || !Part<Grid>("Home").IsVisible)return;
+            if(quitting || WindowState==WindowState.Minimized || !Part<Grid>("Home").IsVisible)return;
             int revision=++workbenchHistoryRevision;
             RecentChoice[] records;
             try {records=await Task.Run(()=>RecentStore.Local.LoadBatch(RecentStore.Local.Ids(),0,3)).ConfigureAwait(false);}
@@ -197,24 +209,34 @@ namespace Pisces
             var trigger=Part<Button>("TranslationMenu");
             var panel=Part<Border>("TranslationCommandSurface");
             var turn=(RotateTransform)Part<System.Windows.Shapes.Path>("TranslationMenuChevron").RenderTransform;
+            if(turn.IsFrozen)
+            {
+                turn=turn.Clone();
+                Part<System.Windows.Shapes.Path>("TranslationMenuChevron").RenderTransform=turn;
+            }
             menu.CustomPopupPlacementCallback=(popup,target,offset)=>new[] {
                 new CustomPopupPlacement(new Point(target.Width-popup.Width+10,target.Height),PopupPrimaryAxis.Horizontal),
                 new CustomPopupPlacement(new Point(target.Width-popup.Width+10,-popup.Height),PopupPrimaryAxis.Horizontal)
             };
             trigger.Click+=delegate {menu.IsOpen=!menu.IsOpen;};
             menu.Opened+=delegate {
+                double start=turn.Angle;
                 turn.Angle=180;
+                turn.BeginAnimation(RotateTransform.AngleProperty,WorkspaceMotion?Transition(start,180,160):null);
                 if(WorkspaceMotion)
                 {
-                    var scale=new ScaleTransform();
-                    panel.RenderTransform=scale;
-                    scale.BeginAnimation(ScaleTransform.ScaleXProperty,Transition(.978,1,155));
-                    scale.BeginAnimation(ScaleTransform.ScaleYProperty,Transition(.978,1,155));
-                    panel.BeginAnimation(OpacityProperty,Transition(.42,1,155));
+                    var move=new TranslateTransform();
+                    panel.RenderTransform=move;
+                    move.BeginAnimation(TranslateTransform.YProperty,Transition(-4,0,145));
+                    panel.BeginAnimation(OpacityProperty,Transition(.35,1,130));
                 }
                 if(trigger.IsKeyboardFocused && Equals(Tag,true))Part<Button>("WriteTranslation").Focus();
             };
-            menu.Closed+=delegate {turn.Angle=0;};
+            menu.Closed+=delegate {
+                double start=turn.Angle;
+                turn.Angle=0;
+                turn.BeginAnimation(RotateTransform.AngleProperty,WorkspaceMotion?Transition(start,0,140):null);
+            };
             panel.PreviewKeyDown+=delegate(object sender,KeyEventArgs e){
                 if(e.Key==Key.Escape){CloseTranslationCommands();trigger.Focus();e.Handled=true;}
             };

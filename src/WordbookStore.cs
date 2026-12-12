@@ -52,6 +52,11 @@ namespace Pisces
         [ScriptIgnore]
         internal int TotalCount { get { return Words == null ? 0 : Words.Length; } }
 
+        internal bool Includes(string key)
+        {
+            return Words != null && Words.Any(w=>w!=null && w.Key==key);
+        }
+
         internal int LearnedCount()
         {
             return CountBookProgress(v => v.ReviewCount > 0 || v.Mastered);
@@ -401,18 +406,22 @@ namespace Pisces
             lock (gate)
             {
                 try { WriteJson(PlanFile(plan.Id), plan); }
-                catch { }
+                catch (Exception ex)
+                {
+                    loadedActivePlan = null;
+                    throw new StudyStorageException(PlanFile(plan.Id),ex);
+                }
             }
         }
 
-        static void WriteJson(string path, object value)
+        internal static void WriteJson(string path, object value)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 File.WriteAllText(temporary, Json().Serialize(value), new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(temporary, path, null);
+                if (File.Exists(path)) File.Replace(temporary, path, path + ".bak");
                 else File.Move(temporary, path);
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
@@ -425,19 +434,22 @@ namespace Pisces
             {
                 if (loadedActivePlan != null && loadedActivePlan.Id == planId) return loadedActivePlan;
                 string file = PlanFile(planId);
-                if (!File.Exists(file)) return null;
+
                 try
                 {
                     var plan = Json().Deserialize<StudyPlan>(File.ReadAllText(file, Encoding.UTF8));
-                    if (plan != null)
+                    if (plan != null && plan.Id == planId && plan.Words != null)
                     {
                         if (plan.Progress == null) plan.Progress = new Dictionary<string, VocabEntry>(StringComparer.Ordinal);
-                        if (plan.Words == null) plan.Words = new PlanWord[0];
+                        // Earlier versions copied unrelated notebook reviews into every active plan.
+                        var members = new HashSet<string>(plan.Words.Where(w=>w!=null).Select(w=>w.Key));
+                        foreach(var key in plan.Progress.Keys.Where(k=>!members.Contains(k)).ToArray())
+                            plan.Progress.Remove(key);
                         return plan;
                     }
                 }
-                catch { }
-                return null;
+                catch (Exception ex) { throw new StudyStorageException(file,ex); }
+                throw new StudyStorageException(file,new InvalidDataException());
             }
         }
 
@@ -447,7 +459,7 @@ namespace Pisces
             {
                 if (activeSelectionLoaded) return activePlanId;
                 string id;
-                bool selectionBusy = false;
+
                 try
                 {
                     id = ReadActiveSelection();
@@ -457,17 +469,13 @@ namespace Pisces
                 }
                 catch (FileNotFoundException) { }
                 catch (DirectoryNotFoundException) { }
-                catch (ArgumentException) { }
-                catch (InvalidOperationException) { }
-                // A busy file may be readable on the next call. Keep the saved selection intact.
-                catch (IOException) { selectionBusy = true; }
-                catch (UnauthorizedAccessException) { selectionBusy = true; }
+                // Migration is only safe if the selection was never written.
+                catch (Exception ex) { throw new StudyStorageException(activePlanPath,ex); }
 
                 try
                 {
                     if (!vocab.TryReadLegacyPlanId(out id))
                     {
-                        if (selectionBusy) return null;
                         var saved = ListSavedPlans();
                         if (saved.Length != 1) return null;
                         id = saved[0].Id;
@@ -477,7 +485,6 @@ namespace Pisces
                 catch (UnauthorizedAccessException) { return null; }
                 if (!String.IsNullOrWhiteSpace(id) && id != SafeId(id)) return null;
                 id = String.IsNullOrWhiteSpace(id) ? null : id;
-                if (selectionBusy) return id;
                 try { SaveActiveSelectionLocked(id); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
@@ -590,36 +597,35 @@ namespace Pisces
         internal VocabEntry RecordPlanReview(string planId, VocabEntry cardEntry, int rating)
         {
             var plan = LoadPlan(planId);
-            if (plan == null || cardEntry == null) return null;
+            if (plan == null || cardEntry == null || !plan.Includes(cardEntry.Key)) return null;
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             VocabEntry updated;
             lock (gate)
             {
                 VocabEntry existing;
                 if (!plan.Progress.TryGetValue(cardEntry.Key, out existing) || existing == null)
-                    existing = cardEntry.Clone();
+                    existing = plan.EntryFor(plan.Words.First(w=>w!=null && w.Key==cardEntry.Key));
                 StudyScheduler.ApplyReview(existing, rating, now);
                 plan.Progress[cardEntry.Key] = existing;
                 plan.LastStudiedAt = now;
                 updated = existing.Clone();
+                SavePlan(plan);
             }
-            SavePlan(plan);
             Notify();
             return updated;
         }
 
-        internal void RestorePlanSnapshot(string planId, VocabEntry previous)
+        internal void RestorePlanSnapshot(string planId,string key,VocabEntry previous,long timestamp)
         {
-            var plan = LoadPlan(planId);
-            if (plan == null || previous == null) return;
-            lock (gate)
+            lock(gate)
             {
-                if (previous.ReviewCount == 0 && !previous.Mastered)
-                    plan.Progress.Remove(previous.Key);
-                else
-                    plan.Progress[previous.Key] = previous.Clone();
+                var plan=LoadPlan(planId);
+                if(plan==null || !plan.Includes(key))return;
+                if(previous==null)plan.Progress.Remove(key);
+                else plan.Progress[key]=previous.Clone();
+                plan.LastStudiedAt=timestamp;
+                SavePlan(plan);
             }
-            SavePlan(plan);
             Notify();
         }
 
@@ -652,6 +658,7 @@ namespace Pisces
             var addedKeys = new HashSet<string>(StringComparer.Ordinal);
             var starredAll = vocab.All();
             var plan = ActivePlan();
+            var membership = plan==null ? null : new HashSet<string>(plan.Words.Where(w=>w!=null).Select(w=>w.Key));
             string planLabel = plan == null ? "" : "词书 · " + plan.Name;
 
             // Priority 1: Starred due reviews (highest forgetting risk first)
@@ -659,7 +666,7 @@ namespace Pisces
             {
                 if (queue.Count >= maxCount) break;
                 if (addedKeys.Add(w.Key))
-                    queue.Add(new StudySessionCard { Entry = w.Clone(), IsStarred = true, PlanId = plan == null ? null : plan.Id, SourceLabel = "★ 收藏优先 · 待复习" });
+                    queue.Add(new StudySessionCard { Entry = w.Clone(), IsStarred = true, PlanId = plan != null && membership.Contains(w.Key) ? plan.Id : null, SourceLabel = "★ 收藏优先 · 待复习" });
             }
 
             // Priority 2: Starred newly collected words (newest first)
@@ -667,7 +674,7 @@ namespace Pisces
             {
                 if (queue.Count >= maxCount) break;
                 if (addedKeys.Add(w.Key))
-                    queue.Add(new StudySessionCard { Entry = w.Clone(), IsStarred = true, PlanId = plan == null ? null : plan.Id, SourceLabel = "★ 收藏优先 · 新收藏" });
+                    queue.Add(new StudySessionCard { Entry = w.Clone(), IsStarred = true, PlanId = plan != null && membership.Contains(w.Key) ? plan.Id : null, SourceLabel = "★ 收藏优先 · 新收藏" });
             }
 
             // Priority 3: Active plan due reviews
@@ -706,7 +713,7 @@ namespace Pisces
                 {
                     if (queue.Count >= maxCount) break;
                     if (addedKeys.Add(w.Key))
-                        queue.Add(new StudySessionCard { Entry = w.Clone(), IsStarred = true, PlanId = plan == null ? null : plan.Id, SourceLabel = "★ 收藏温习" });
+                        queue.Add(new StudySessionCard { Entry = w.Clone(), IsStarred = true, PlanId = plan != null && membership.Contains(w.Key) ? plan.Id : null, SourceLabel = "★ 收藏温习" });
                 }
                 if (plan != null && queue.Count < maxCount && plan.Words != null)
                 {

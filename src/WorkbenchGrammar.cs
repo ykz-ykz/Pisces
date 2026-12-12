@@ -26,7 +26,7 @@ namespace Pisces
             var profile=preferences.Active;
             if(profile==null || !profile.HasCredentials())throw new InvalidOperationException(ApiHint());
             string key=profile.Route+"\n"+input.Language+"\n"+input.GlossLanguage+"\n"+input.Text;
-            if(source.GrammarCacheKey==key && source.CachedGrammar!=null)return source.CachedGrammar;
+            if(source.GrammarCacheKey==key && source.CachedGrammar!=null)return source.CachedGrammar.AsCached();
             var analysis=await GrammarAnalysis.Generate(input,profile,token);
             token.ThrowIfCancellationRequested();
             source.GrammarCacheKey=key;
@@ -107,36 +107,53 @@ namespace Pisces
                 contents.Children.Add(new TextBlock {Text="这段文字不像完整句子，已跳过解析。",Foreground=Muted,TextWrapping=TextWrapping.Wrap});
                 return;
             }
-            var roles=new int[input.Tokens.Length];
-            foreach(var group in analysis.Groups)
-                for(int i=group.First-1;i<group.Last;i++)roles[i]=group.Kind;
-            foreach(var clause in analysis.Clauses)
-                for(int i=clause.ConnectorFirst-1;i>=0 && i<clause.ConnectorLast;i++)
-                    if(roles[i]<8)roles[i]=7;
             var sentence=new TextBlock {FontSize=15,TextWrapping=TextWrapping.Wrap};
-            int end=0;
-            for(int i=0;i<input.Tokens.Length;i++)
-            {
-                var token=input.Tokens[i];
-                if(end<token.Start)sentence.Inlines.Add(new Run(input.Text.Substring(end,token.Start-end)));
-                var run=new Run(token.Text);
-                var ink=WorkbenchGrammarInk(roles[i]);
-                if(ink!=null)run.Foreground=ink;
-                sentence.Inlines.Add(run);
-                end=token.End;
-            }
-            if(end<input.Text.Length)sentence.Inlines.Add(new Run(input.Text.Substring(end)));
-            contents.Children.Add(sentence);
+            var span=new Span();
+            sentence.Inlines.Add(span);
+            int[] roles;
+            var runs=TranslationBubble.AddGrammarRuns(span,input,analysis,WorkbenchGrammarInk,out roles);
+            var guides=new TranslationBubble.ClauseGuides(sentence,analysis.Clauses.Select(c=>
+                new TextRange(runs[c.First-1].ContentStart,runs[c.Last-1].ContentEnd)).ToArray(),WorkbenchGrammarInk(7) ?? Muted);
+            var layer=new Grid();
+            layer.Children.Add(guides);
+            layer.Children.Add(sentence);
+            contents.Children.Add(layer);
 
             var legend=new WrapPanel {Margin=new Thickness(0,4,0,0)};
             foreach(int role in roles.Distinct().Where(role=>role>0 && role<WorkbenchRoles.Length && WorkbenchRoles[role].Length>0).OrderBy(role=>role))
-                legend.Children.Add(new TextBlock {Text=WorkbenchRoles[role],Foreground=WorkbenchGrammarInk(role) ?? Muted,
-                    FontSize=11.5,Margin=new Thickness(0,0,9,3)});
+            {
+                var item=new TextBlock {Text=WorkbenchRoles[role],Foreground=WorkbenchGrammarInk(role) ?? Muted,
+                    FontSize=11.5,Margin=new Thickness(0,0,9,3)};
+                guides.BindRole(item,role,roles,runs);
+                legend.Children.Add(item);
+            }
             if(legend.Children.Count>0)contents.Children.Add(legend);
+            for(int i=0;i<analysis.Clauses.Length;i++)
+            {
+                int index=i;
+                var clause=analysis.Clauses[i];
+                string name=TranslationBubble.GrammarClauses[clause.Kind];
+                if(clause.ConnectorFirst>0)name+=" · "+TranslationBubble.GrammarSlice(input,clause.ConnectorFirst,clause.ConnectorLast);
+                var link=new Hyperlink(new Run(name)){Foreground=Muted,TextDecorations=null};
+                link.Click+=delegate{guides.Toggle(index);};
+                var row=new TextBlock(link){Margin=new Thickness(0,3,0,2),TextWrapping=TextWrapping.Wrap};
+                contents.Children.Add(row);
+            }
             foreach(var phrase in analysis.Phrases)
-                contents.Children.Add(new TextBlock {Text=phrase.Text+"  "+phrase.Gloss,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,0)});
-            if(preferences.ShowTokenUsage && analysis.Usage!=null)
-                contents.Children.Add(new TextBlock {Text=analysis.Usage.Label(false),Foreground=Muted,FontSize=11,
+            {
+                string expression=phrase.Text;
+                var link=new Hyperlink(new Run(expression)){Foreground=Accent,TextDecorations=null};
+                link.Click+=async delegate{
+                    guides.Clear();
+                    var point=System.Windows.Forms.Cursor.Position;
+                    await StartTranslation(new Reading{Selection=expression,Anchor=point,Before="",After=""},point,null,true,keepSource:true);
+                };
+                var row=new TextBlock(link){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,0)};
+                row.Inlines.Add(new Run("   "+phrase.Gloss));
+                contents.Children.Add(row);
+            }
+            if(preferences.ShowTokenUsage)
+                contents.Children.Add(new TextBlock {Text=analysis.Meter(false),Foreground=Muted,FontSize=11,
                     TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,0)});
         }
     }

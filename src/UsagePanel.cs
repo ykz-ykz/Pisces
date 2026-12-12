@@ -68,7 +68,7 @@ namespace Pisces
         void OnUsageChanged()
         {
             if(!Dispatcher.HasShutdownStarted)Dispatcher.BeginInvoke(new Action(delegate {
-                if(UsageOpen && !usageChanges.IsEnabled)usageChanges.Start();
+                if(WindowState!=WindowState.Minimized && UsageOpen && !usageChanges.IsEnabled)usageChanges.Start();
             }));
         }
         async void RefreshUsageHistory()
