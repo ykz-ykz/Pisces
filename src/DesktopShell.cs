@@ -16,20 +16,24 @@ namespace Pisces
         [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
 
-        void InitializeDesktopShell()
+        internal static void ApplyWindowFrame(Window window)
         {
-            WindowChrome.SetWindowChrome(this,new WindowChrome {
+            WindowChrome.SetWindowChrome(window,new WindowChrome {
                 CaptionHeight=39, ResizeBorderThickness=new Thickness(5),
                 // A zero glass margin makes WPF install a rectangular HWND region,
                 // which disables compositor-managed corners on Windows 11.
                 GlassFrameThickness=new Thickness(1), CornerRadius=new CornerRadius(10),
                 UseAeroCaptionButtons=false
             });
-            SourceInitialized+=delegate {
+            window.SourceInitialized+=delegate {
                 // Unsupported systems return E_INVALIDARG and retain the native frame.
                 int round=2;
-                DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(this).Handle,33,ref round,4);
+                DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(window).Handle,33,ref round,4);
             };
+        }
+        void InitializeDesktopShell()
+        {
+            ApplyWindowFrame(this);
             viewerWatch.Tick+=delegate {ScanViewers();};
             SizeChanged+=delegate {FitMaximizedClient();};
             LocationChanged+=delegate {FitMaximizedClient();};
@@ -53,12 +57,16 @@ namespace Pisces
         void FitMaximizedClient()
         {
             if(view==null || host==null || !IsVisible || WindowState==WindowState.Minimized)return;
+            FitWindowFrame(this,view,host);
+        }
+        internal static void FitWindowFrame(Window window,FrameworkElement view,System.Windows.Interop.HwndSource host)
+        {
             Thickness inset=new Thickness();
-            if(WindowState==WindowState.Maximized && ActualWidth>0 && ActualHeight>0)
+            if(window.WindowState==WindowState.Maximized && window.ActualWidth>0 && window.ActualHeight>0)
             {
                 var bounds=System.Windows.Forms.Screen.FromHandle(host.Handle).WorkingArea;
-                var origin=PointToScreen(new Point());
-                var end=PointToScreen(new Point(ActualWidth,ActualHeight));
+                var origin=window.PointToScreen(new Point());
+                var end=window.PointToScreen(new Point(window.ActualWidth,window.ActualHeight));
                 var scale=host.CompositionTarget.TransformFromDevice;
                 inset=new Thickness(Math.Max(0,bounds.Left-origin.X)*scale.M11,
                     Math.Max(0,bounds.Top-origin.Y)*scale.M22,

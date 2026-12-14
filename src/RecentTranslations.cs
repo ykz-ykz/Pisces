@@ -83,6 +83,7 @@ namespace Pisces
     }
     internal sealed class RecentChoice
     {
+        public string Target {get;internal set;}
         public string Id {get;private set;}
         public string Title {get;private set;}
         public string Preview {get;private set;}
@@ -194,7 +195,7 @@ namespace Pisces
             if(parts.Length!=3 || !TryUtcTime(parts[0],out time))return null;
             string title=time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")+"   "+parts[2];
             string preview="无正文";
-            string meta="";
+            string meta="",target="";
             try{
                 bool memoryOnly;
                 var row=Load(id,out memoryOnly);
@@ -205,6 +206,8 @@ namespace Pisces
                             string text=String.IsNullOrWhiteSpace(block.Original)?block.Translated:block.Original;
                             if(!String.IsNullOrWhiteSpace(text)){
                                 preview=Compact(text,140);
+                                if(!String.IsNullOrWhiteSpace(block.Original) && !String.IsNullOrWhiteSpace(block.Translated))
+                                    target=Compact(block.Translated,60);
                                 break;
                             }
                         }
@@ -220,7 +223,7 @@ namespace Pisces
                     meta=String.Join("  ·  ",tags);
                 }
             }catch(Exception ex){if(!ReadFailure(ex))throw;preview="无法读取正文";}
-            return new RecentChoice(id,title,preview,meta);
+            return new RecentChoice(id,title,preview,meta){Target=target};
         }
         static string Compact(string text,int max)
         {

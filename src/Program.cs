@@ -8,9 +8,9 @@ using System.Reflection;
 [assembly: AssemblyTitle("Pisces")]
 [assembly: AssemblyProduct("Pisces")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 ykz-ykz")]
-[assembly: AssemblyVersion("1.3.2.0")]
-[assembly: AssemblyFileVersion("1.3.2.0")]
-[assembly: AssemblyInformationalVersion("1.3.2")]
+[assembly: AssemblyVersion("1.3.3.0")]
+[assembly: AssemblyFileVersion("1.3.3.0")]
+[assembly: AssemblyInformationalVersion("1.3.3")]
 
 namespace Pisces
 {

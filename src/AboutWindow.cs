@@ -59,47 +59,92 @@ namespace Pisces
             Owner=owner;Icon=owner.Icon;Title="关于 Pisces";ShowInTaskbar=false;
             WindowStartupLocation=WindowStartupLocation.CenterOwner;
             var area=SystemParameters.WorkArea;
-            Width=Math.Min(540,area.Width);Height=Math.Min(545,area.Height);
+            Width=Math.Min(584,area.Width);Height=Math.Min(570,area.Height);
             MinWidth=Math.Min(340,area.Width);MinHeight=Math.Min(310,area.Height);
             Resources.MergedDictionaries.Add(theme);
             Background=(Brush)theme["AppBackdrop"];
-            FontFamily=owner.FontFamily;
-            var root=new Grid {Margin=new Thickness(20,17,16,14)};
-            root.RowDefinitions.Add(new RowDefinition {Height=GridLength.Auto});root.RowDefinitions.Add(new RowDefinition());
-            var header=new DockPanel {Margin=new Thickness(0,0,4,14)};
-            var identity=new StackPanel();
-            var title=new TextBlock {Text="Pisces",FontSize=28,FontWeight=FontWeights.SemiBold,Foreground=(Brush)theme["Ink"]};
-            identity.Children.Add(title);
-            identity.Children.Add(new TextBox {Text="作者  ykz-ykz",Style=(Style)theme["RecordText"],FontSize=13,Foreground=(Brush)theme["Muted"]});
-            var signature=new StackPanel {Orientation=Orientation.Horizontal};
-            signature.Children.Add(new Image {Source=(System.Windows.Media.ImageSource)theme["BrandSymbol"],Width=34,Height=34,Margin=new Thickness(0,0,10,0),VerticalAlignment=VerticalAlignment.Center});
-            signature.Children.Add(identity);DockPanel.SetDock(signature,Dock.Left);header.Children.Add(signature);
-            var tabs=new StackPanel {Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+            FontFamily=new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
+            Foreground=(Brush)theme["Ink"];
+            UseLayoutRounding=true;
+            SnapsToDevicePixels=true;
+            LensWindow.ApplyWindowFrame(this);
+            var root=new Grid {Background=Background};
+            root.RowDefinitions.Add(new RowDefinition {Height=GridLength.Auto});
+            root.RowDefinitions.Add(new RowDefinition {Height=GridLength.Auto});
+            root.RowDefinitions.Add(new RowDefinition());
+            Content=root;
+            var bar=new DockPanel {Height=52,Margin=new Thickness(18,0,7,0)};
+            var actions=new StackPanel {Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+            System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(actions,true);
+            DockPanel.SetDock(actions,Dock.Right);bar.Children.Add(actions);
+            var minimize=Caption("最小化","M3 8 H13");
+            var maximize=Caption("最大化","M5.5,2.5 H10.5 Q13.5,2.5 13.5,5.5 V10.5 Q13.5,13.5 10.5,13.5 H5.5 Q2.5,13.5 2.5,10.5 V5.5 Q2.5,2.5 5.5,2.5 Z");
+            var close=Caption("关闭","M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5","CaptionClose");
+            actions.Children.Add(minimize);actions.Children.Add(maximize);actions.Children.Add(close);
+            minimize.Click+=delegate{SystemCommands.MinimizeWindow(this);};
+            maximize.Click+=delegate{if(WindowState==WindowState.Maximized)SystemCommands.RestoreWindow(this);else SystemCommands.MaximizeWindow(this);};
+            close.Click+=delegate{Close();};
+            var glyph=(System.Windows.Shapes.Path)maximize.Content;
+            var square=glyph.Data;
+            var restore=Geometry.Parse("M5.5 4 Q5.5 2 8 2 H11.5 Q14 2 14 4.5 V8 Q14 10.5 12 10.5 M4.5 5.5 H8 Q10.5 5.5 10.5 8 V11.5 Q10.5 14 8 14 H4.5 Q2 14 2 11.5 V8 Q2 5.5 4.5 5.5 Z");
+            Action fit=delegate{
+                var source=PresentationSource.FromVisual(this) as HwndSource;
+                if(source!=null && IsVisible && WindowState!=WindowState.Minimized)LensWindow.FitWindowFrame(this,root,source);
+            };
+            StateChanged+=delegate{
+                bool full=WindowState==WindowState.Maximized;
+                glyph.Data=full?restore:square;
+                maximize.ToolTip=full?"向下还原":"最大化";
+                System.Windows.Automation.AutomationProperties.SetName(maximize,(string)maximize.ToolTip);
+                fit();
+            };
+            SizeChanged+=delegate{fit();};
+            LocationChanged+=delegate{fit();};
+            var brand=new StackPanel {Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+            brand.Children.Add(new Image {Source=(ImageSource)theme["BrandSymbol"],Width=25,Height=25,Margin=new Thickness(0,0,9,0)});
+            brand.Children.Add(new TextBlock {Text="Pisces",FontSize=20,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});
+            brand.Children.Add(new Border {Background=(Brush)theme["Inset"],CornerRadius=new CornerRadius(7),Padding=new Thickness(7,2,7,2),Margin=new Thickness(9,1,0,0),VerticalAlignment=VerticalAlignment.Center,
+                Child=new TextBlock {Text="v"+AppAssembly.GetName().Version.ToString(3),FontSize=12,Foreground=(Brush)theme["Accent"]}});
+            bar.Children.Add(brand);
+            root.Children.Add(new Border {Child=bar,BorderBrush=(Brush)theme["Line"],BorderThickness=new Thickness(0,0,0,1)});
+            var header=new DockPanel {Margin=new Thickness(19,15,21,13)};
+            Grid.SetRow(header,1);root.Children.Add(header);
+            var tabs=new StackPanel {Orientation=Orientation.Horizontal};
             names.Content="项目致谢";terms.Content="开源许可";
-            foreach(var tab in new[]{names,terms}){tab.Style=(Style)theme["ChartChoice"];tab.GroupName="AboutPages";}
-            tabs.Children.Add(names);tabs.Children.Add(terms);
-            header.Children.Add(new Border {Child=tabs,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center,
-                Padding=new Thickness(3),CornerRadius=new CornerRadius(7),Background=(Brush)theme["JadeTint"]});
-            root.Children.Add(header);
-            var card=new Border {Style=(Style)theme["Card"],Padding=new Thickness(15,4,8,10),Margin=new Thickness(),Child=article};
-            Grid.SetRow(card,1);root.Children.Add(card);
-            var surface=new Grid {Background=Background};surface.Children.Add(root);
-            Content=surface;
+            foreach(var tab in new[]{names,terms}){
+                tab.Style=(Style)theme["ChartChoice"];tab.GroupName="AboutPages";tab.FontSize=13;
+                tabs.Children.Add(tab);
+            }
+            var strip=new Border {Child=tabs,Padding=new Thickness(3),CornerRadius=new CornerRadius(owner is LensWindow && ((LensWindow)owner).RhineActive?0:12),Background=new SolidColorBrush(Color.FromArgb(125,255,255,255))};
+            DockPanel.SetDock(strip,Dock.Left);header.Children.Add(strip);
+            header.Children.Add(new TextBox {Text="作者  ykz-ykz",Style=(Style)theme["RecordText"],FontSize=12,Foreground=(Brush)theme["Muted"],VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right});
+            var card=new Border {Style=(Style)theme["Card"],Padding=new Thickness(18,14,9,14),Margin=new Thickness(17,0,17,17),Child=article,MaxWidth=820};
+            Grid.SetRow(card,2);root.Children.Add(card);
+            article.FocusVisualStyle=null;
+            // WPF's vertical Track uses half this value as its minimum thumb height.
+            article.Resources[SystemParameters.VerticalScrollBarButtonHeightKey]=44.0;
             article.Loaded+=delegate {
                 var host=article.Template.FindName("PART_ContentHost",article) as ScrollViewer;
                 if(host!=null && host.Tag==null){host.Tag=new ReaderScroll(host);}
             };
-            foreach(var doc in new[]{credits,licenses}){doc.PagePadding=new Thickness();doc.FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI");}
+            foreach(var doc in new[]{credits,licenses}){doc.PagePadding=new Thickness(1,0,4,0);doc.FontFamily=FontFamily;doc.TextAlignment=TextAlignment.Left;}
             AddCredits();
             names.Checked+=delegate {SetPage(credits);};
             terms.Checked+=delegate {if(licenses.Blocks.Count==0)AddLicenses();SetPage(licenses);};
             names.IsChecked=true;
             PreviewKeyDown+=delegate(object sender,KeyEventArgs e){if(e.Key==Key.Escape){e.Handled=true;Close();}};
         }
+        Button Caption(string label,string path,string style="CaptionAction")
+        {
+            var button=new Button {Style=(Style)FindResource(style),ToolTip=label,
+                Content=new System.Windows.Shapes.Path {Style=(Style)FindResource("CaptionStroke"),Data=Geometry.Parse(path)}};
+            System.Windows.Automation.AutomationProperties.SetName(button,label);
+            return button;
+        }
         void SetPage(FlowDocument page)
         {
             article.Document=page;article.ScrollToHome();
-            if(IsLoaded && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast)
+            if(IsLoaded && LensWindow.WorkspaceMotion)
                 article.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.7,1,TimeSpan.FromMilliseconds(170))
                     {FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
         }
@@ -152,13 +197,13 @@ namespace Pisces
         }
         void Heading(FlowDocument parent,string value)
         {
-            parent.Blocks.Add(new Paragraph(new Run(value)) {FontSize=17,FontWeight=FontWeights.SemiBold,
-                Foreground=(Brush)FindResource("Ink"),Margin=new Thickness(0,12,5,7),KeepWithNext=true});
+            parent.Blocks.Add(new Paragraph(new Run(value)) {FontSize=16,FontWeight=FontWeights.SemiBold,
+                Foreground=(Brush)FindResource("Ink"),Margin=new Thickness(0,parent.Blocks.Count==0?0:10,6,8),KeepWithNext=true});
         }
         Paragraph Paragraph(FlowDocument parent)
         {
-            var text=new Paragraph {FontSize=13,LineHeight=21,
-                Foreground=(Brush)FindResource("Ink"),Margin=new Thickness(0,0,7,8)};
+            var text=new Paragraph {FontSize=13.5,LineHeight=23,
+                Foreground=(Brush)FindResource("Ink"),Margin=new Thickness(0,0,9,10)};
             parent.Blocks.Add(text);return text;
         }
     }

@@ -38,13 +38,13 @@ namespace Pisces
             list.AddHandler(ButtonBase.ClickEvent,new RoutedEventHandler(delegate(object sender,RoutedEventArgs e){
                 var button=e.OriginalSource as Button;
                 var choice=button==null?null:button.DataContext as RecentChoice;
-                if(choice!=null)OpenRecentDetail(choice);
+                if(choice!=null && displayedHistoryRevision==recentListRevision)OpenRecentDetail(choice);
             }));
             list.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler(OnRecentListScroll));
         }
         void OnRecentListScroll(object sender,ScrollChangedEventArgs e)
         {
-            if(!RecentOpen || recentChoice!=null || recentLoadingMore)return;
+            if(!RecentOpen || recentChoice!=null || recentLoadingMore || displayedHistoryRevision!=recentListRevision)return;
             if(e.ExtentHeight<=0)return;
             if(filteredHistory!=null){
                 if(e.VerticalOffset+e.ViewportHeight>=e.ExtentHeight-140)AppendHistoryPage();
@@ -122,7 +122,9 @@ namespace Pisces
                 var list=Part<ListBox>("RecentRecords");
                 list.ItemsSource=recentRows;
                 if(recentRows.Count>0)list.ScrollIntoView(recentRows[0]);
-                if(delayed && list.IsVisible)RevealWorkspace(list,0,6);
+                if(RhineActive)RevealRhineItems(list);
+                else if(delayed && list.IsVisible)RevealWorkspace(list,0,6);
+                PublishHistoryRows(revision);
             }catch(Exception ex){
                 if(!RecentStore.ReadFailure(ex))throw;
                 if(revision==recentListRevision)status.Text="暂时无法读取翻译记录。";
@@ -157,7 +159,7 @@ namespace Pisces
             Part<Button>("RecentCopy").IsEnabled=false;
             Part<Button>("RecentContinue").IsEnabled=false;
             Part<Button>("BackFromRecent").Focus();
-            RevealWorkspace(detail,DepthShift,0);
+            if(!RhineActive)RevealWorkspace(detail,DepthShift,0);
             LoadRecentDetail(choice);
         }
         async void LoadRecentDetail(RecentChoice choice)
@@ -230,6 +232,7 @@ namespace Pisces
                 Part<TextBlock>("RecentDetailStatus").Text="这条记录没有保存正文。";
 
             Part<ScrollViewer>("RecentDetailScroll").ScrollToTop();
+            if(RhineActive)RevealRhineGroup(body,33);
         }
         void CopyRecentTranslation()
         {
@@ -295,7 +298,8 @@ namespace Pisces
             if(previous==null){CloseRecent();return;}
             LeaveRecentDetail();
             // Mirror the detail's entrance: the list returns from the opposite side.
-            RevealWorkspace(Part<Grid>("RecentOverview"),-DepthShift,0);
+            if(RhineActive)RevealRhineGroup(Part<Grid>("RecentOverview"),12);
+            else RevealWorkspace(Part<Grid>("RecentOverview"),-DepthShift,0);
             var list=Part<ListBox>("RecentRecords");
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(delegate {
                 if(!RecentOpen || recentChoice!=null || !list.IsVisible || !recentRows.Contains(previous))return;
@@ -318,12 +322,12 @@ namespace Pisces
             if(!RecentOpen)return;
             CancelHistoryQuery();
             InvalidateHistoryFilter();
+            Part<Grid>("RecentPanel").Visibility=Visibility.Collapsed;
             Part<TextBox>("RecentSearch").Clear();
             Part<TextBlock>("RecentCount").Text="";
             recentListRevision++;
             recentLoadingMore=false;
             RecentStore.Local.Changed-=RecentChanged;
-            Part<Grid>("RecentPanel").Visibility=Visibility.Collapsed;
             LeaveRecentDetail();
             recentRows.Clear();
             recentAllIds=new string[0];

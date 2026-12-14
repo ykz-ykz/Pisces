@@ -1,4 +1,4 @@
-param([string]$ProductPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Pisces.exe'))
+﻿param([string]$ProductPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Pisces.exe'))
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 Add-Type -AssemblyName PresentationFramework
@@ -19,6 +19,22 @@ function Measure-View($w,$h) {
 function Get-Position($name){(Get-Part $name).TranslatePoint([Windows.Point]::new(0,0),$g)}
 foreach($child in (Get-Part Workspace).Children){$child.Visibility='Collapsed'}
 (Get-Part StudyPanel).Visibility='Visible'
+$button=Get-Part GoChooseNewBook
+$null=$button.ApplyTemplate()
+foreach($layer in 'Wash','PressFeedback'){
+    $radius=$button.Template.FindName($layer,$button).CornerRadius.TopLeft
+    if($radius -ne 11){throw "New plan $layer radius $radius"}
+}
+'PASS short primary button corners'
+foreach($name in 'TranslationMenu','HomeTranslate','Send','RecentContinue','StartStudyCards','StudyRevealBtn','PracticeNext','PracticeRetry','SummaryContinue'){
+    $btn=Get-Part $name
+    $null=$btn.ApplyTemplate()
+    $radius=[Math]::Ceiling(($btn.MinHeight-4)/2)
+    foreach($layer in 'Surface','Face','Wash','PressFeedback'){
+        if($btn.Template.FindName($layer,$btn).CornerRadius -ne [Windows.CornerRadius]::new($radius)){throw "$name $layer corners"}
+    }
+    "PASS $name round ends"
+}
 (Get-Part StudyHeroWord).Text='attach'
 (Get-Part StudyProgressText).Text='10 / 12'
 (Get-Part StudyContextText).Text='The contract attaches certain obligations to the agreement.'
@@ -46,6 +62,7 @@ foreach($dim in @(@(410,355),@(650,465),@(838,592),@(1280,800))){
     Measure-View $w $h
     $word=(Get-Position StudyHeroWord).Y
     $footer=(Get-Position StudyCardFooter).Y
+    if((Get-Position ExitStudySession).Y -lt (Get-Position StudyPanel).Y){throw "Return hover clipped at $w"}
     if($h -ge 592){
         $top=(Get-Position StudyCardScroll).Y
         $gap=(Get-Position StudyContextFrame).Y-$word-(Get-Part StudyFlashHeader).ActualHeight

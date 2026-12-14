@@ -124,9 +124,11 @@ namespace Pisces
         {
             if(usageData!=data || UsageDetailsOpen || !UsageOpen)return;
             var models=Part<ItemsControl>("UsageModels");
+            var slots=RhineActive?RhineOrder(Math.Min(7,models.Items.Count)):null;
             for(int i=0;i<models.Items.Count;i++){
                 var item=models.ItemContainerGenerator.ContainerFromIndex(i) as ContentPresenter;
                 if(item==null)continue;
+                if(slots!=null && i<slots.Length)ExposeRhinePlate(item,32+slots[i]*33);
                 item.ApplyTemplate();
                 var progress=FindVisual<ProgressBar>(item);
                 if(progress==null)continue;
@@ -171,6 +173,7 @@ namespace Pisces
         {
             var rows=usageModel==null?usageData.Rows:usageData.Rows.Where(row=>UsagePeriod.ModelName(row)==usageModel).ToArray();
             Part<ListBox>("UsageRows").ItemsSource=rows;
+            if(RhineActive)RevealRhineItems(Part<ListBox>("UsageRows"));
             Part<TextBlock>("UsageSummary").Text=(usageModel??"全部模型")+"   ·   "+rows.Length.ToString("N0")+" 次请求";
             Part<TextBlock>("UsageEmpty").Visibility=rows.Length==0?Visibility.Visible:Visibility.Collapsed;
         }
@@ -182,7 +185,8 @@ namespace Pisces
             list.Visibility=details?Visibility.Visible:Visibility.Collapsed;
             Part<Button>("BackFromUsage").Visibility=list.Visibility;
             Part<TextBlock>("UsageTitle").Text=details?"请求明细":"用量记录";
-            if(animate)RevealWorkspace(details?(FrameworkElement)list:overview,details?DepthShift:-DepthShift,0);
+            if(animate && RhineActive){if(!details)RevealRhineGroup(overview.Content as Panel,19);}
+            else if(animate)RevealWorkspace(details?(FrameworkElement)list:overview,details?DepthShift:-DepthShift,0);
         }
         void BackInUsage()
         {

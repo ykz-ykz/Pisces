@@ -192,17 +192,18 @@ namespace Pisces
                 }
                 if (!editing) return;
                 if (composing || e.Key==Key.ImeProcessed || Part<System.Windows.Controls.Primitives.Popup>("ModelPopup").IsOpen ||
-                    Part<ComboBox>("SpeechKeyProfiles").IsDropDownOpen ||
-                    Part<ComboBox>("ProfilePicker").IsDropDownOpen || Part<ComboBox>("FirstLanguagePicker").IsDropDownOpen ||
-                    Part<ComboBox>("SecondLanguagePicker").IsDropDownOpen || Part<ComboBox>("SpeechSource").IsDropDownOpen ||
-                    Part<ComboBox>("SpeechRegion").IsDropDownOpen || Part<ComboBox>("ThinkingPicker").IsDropDownOpen || Part<ComboBox>("AutoMorphPicker").IsDropDownOpen || Part<ComboBox>("ExampleCountPicker").IsDropDownOpen || Part<ComboBox>("EmptySelectionPicker").IsDropDownOpen) return;
+                    (activePicker!=null && activePicker.IsDropDownOpen)) return;
                 var mods = Keyboard.Modifiers;
                 if (mods==ModifierKeys.None && e.Key == Key.Escape) {
-                    if(!CancelServiceAddition()){SuspendSettings();Part<Button>("Config").Focus();}
+                    if(!CancelServiceAddition()){
+                        Part<CheckBox>("RhineTheme").IsChecked=preferences.RhineTheme;
+                        SuspendSettings();Part<Button>("Config").Focus();
+                    }
                     e.Handled = true;
                 }
                 else if (mods==ModifierKeys.Control && e.Key == Key.S) { SaveSettings(); e.Handled = true; }
             };
+            WireRhine();
             status.Text=startupNotice ?? ApiHint();
             UpdateHints();
             UpdateControls();
@@ -252,16 +253,18 @@ namespace Pisces
             var api=preferences.Active;
             UpdateWorkbench();
             Part<TextBlock>("HomeModelId").Text=api==null || String.IsNullOrWhiteSpace(api.Model)?"尚未配置模型":api.Model;
+            Part<System.Windows.Shapes.Ellipse>("HomeModelLight").Fill=(Brush)view.Resources[api!=null && api.HasCredentials()?"DataInk":"Muted"];
             var modelButton=Part<Button>("HomeModel");
             string modelAction=api==null?"添加服务":"更改当前翻译模型";
-            modelButton.ToolTip=modelAction;
+            modelButton.ToolTip=api==null?modelAction:modelAction+" · "+api.Model;
             System.Windows.Automation.AutomationProperties.SetName(modelButton,modelAction);
             Part<Button>("Config").ToolTip=api==null?"设置 · 暂无 API":"设置 · "+api.Name+" / "+api.Model;
             Part<TextBlock>("SelectHint").Text = preferences.SelectKey;
             string snip=preferences.MergeShortcuts ? preferences.SelectKey : preferences.SnipKey;
             Part<TextBlock>("SnipHint").Text=snip;
             Part<Button>("NewSnip").ToolTip=preferences.MergeShortcuts ? "截图翻译 · 未选中文字时按 "+snip : "截图翻译 · "+snip;
-            Part<Button>("EditShortcut").ToolTip=preferences.MergeShortcuts ? "选中文字后按快捷键。未选中文字时进入截图。" : "选中文字后按快捷键。";
+            Part<Button>("SnipHome").ToolTip=Part<Button>("NewSnip").ToolTip;
+            Part<Button>("EditShortcut").ToolTip="划词翻译 · "+preferences.SelectKey+"，点击更改快捷键";
         }
         IntPtr WindowMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
@@ -1073,6 +1076,7 @@ namespace Pisces
             Part<ComboBox>("ExampleCountPicker").SelectedIndex=preferences.ExampleCount==2 ? 1 : 0;
             Part<CheckBox>("ShowTokenUsage").IsChecked = preferences.ShowTokenUsage;
             Part<CheckBox>("DesktopMotion").IsChecked=!preferences.ReduceDesktopMotion;
+            Part<CheckBox>("RhineTheme").IsChecked=preferences.RhineTheme;
             Part<CheckBox>("DesktopGlass").IsChecked=!preferences.SolidDesktopBackground;
             Part<ComboBox>("GlassPicker").SelectedIndex=(int)preferences.Glass;
             Part<ComboBox>("CapturePicker").SelectedIndex=(int)preferences.Capture;
@@ -1097,6 +1101,7 @@ namespace Pisces
                 next.ExampleCount=Part<ComboBox>("ExampleCountPicker").SelectedIndex==1 ? 2 : 1;
                 next.ShowTokenUsage=Part<CheckBox>("ShowTokenUsage").IsChecked==true;
                 next.ReduceDesktopMotion=Part<CheckBox>("DesktopMotion").IsChecked!=true;
+                next.RhineTheme=Part<CheckBox>("RhineTheme").IsChecked==true;
                 next.SolidDesktopBackground=Part<CheckBox>("DesktopGlass").IsChecked!=true;
                 next.Glass=(GlassMode)Math.Max(0,Part<ComboBox>("GlassPicker").SelectedIndex);
                 next.Capture=(CaptureMode)Math.Max(0,Part<ComboBox>("CapturePicker").SelectedIndex);
@@ -1135,6 +1140,7 @@ namespace Pisces
         {
             SuspendSettings();
             EndApiSettings();
+            SetRhine(preferences.RhineTheme,true);
             Part<PasswordBox>("Secret").Clear();
             Part<PasswordBox>("SpeechSecret").Clear();
             Part<ComboBox>("SpeechKeyProfiles").ItemsSource=null;

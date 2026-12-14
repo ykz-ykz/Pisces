@@ -27,6 +27,8 @@ namespace Pisces
         public int ExampleCount { get; set; }
         public bool ShowTokenUsage { get; set; }
         public bool ReduceDesktopMotion { get; set; }
+        public bool RhineTheme { get; set; }
+        public int AppearanceVersion { get; set; }
         public bool SolidDesktopBackground { get; set; }
         public string FirstLanguage { get; set; }
         public string SecondLanguage { get; set; }
@@ -42,6 +44,7 @@ namespace Pisces
         [ScriptIgnore] public string ActiveRoute { get { var p=Active; return p==null?null:p.Route; } }
         public Preferences()
         {
+            RhineTheme=true;
             Profiles=new List<ApiProfile>();
             SelectKey="Ctrl+Alt+L"; SnipKey="Ctrl+Alt+S"; ExpandWords=true; ExampleCount=1; ShowTokenUsage=false;
             FirstLanguage=TranslationLanguage.DefaultFirst;SecondLanguage=TranslationLanguage.DefaultSecond;
@@ -62,6 +65,9 @@ namespace Pisces
             if(content!=null && content.StartsWith(Header,StringComparison.Ordinal))
             {
                 settings=json.Deserialize<Preferences>(content.Substring(Header.Length)) ?? new Preferences();
+                // Unversioned preview builds saved the old off-by-default switch.
+                // Once a user saves this appearance, an explicit opt-out survives upgrades.
+                if(settings.AppearanceVersion < 1)settings.RhineTheme=true;
                 if(settings.Profiles==null)settings.Profiles=new List<ApiProfile>();
                 foreach(var profile in settings.Profiles)
                 {
@@ -97,7 +103,11 @@ namespace Pisces
             settings.Validate();
             return settings;
         }
-        public string Encode() { return Header + new JavaScriptSerializer().Serialize(this); }
+        public string Encode()
+        {
+            AppearanceVersion=Math.Max(1,AppearanceVersion);
+            return Header + new JavaScriptSerializer().Serialize(this);
+        }
         public void Validate()
         {
             if(!TranslationLanguage.Supports(FirstLanguage) || !TranslationLanguage.Supports(SecondLanguage))

@@ -14,20 +14,21 @@ namespace Pisces
     {
         Reading workbenchReading;
         int workbenchHistoryRevision;
+        bool singlePane,workbenchResultReady;
 
         void WireWorkbench()
         {
             var source=Part<TextBox>("HomeSource");
             source.TextChanged+=delegate {UpdateWorkbench();};
-            source.KeyDown+=async delegate(object sender,KeyEventArgs e){
+            source.PreviewKeyDown+=async delegate(object sender,KeyEventArgs e){
                 if(e.Key==Key.Enter && Keyboard.Modifiers==ModifierKeys.Control)
                 {
                     e.Handled=true;
-                    await TranslateWorkbench();
+                    if(!e.IsRepeat)await TranslateWorkbench();
                 }
             };
             Click("HomeTranslate",async delegate {await TranslateWorkbench();});
-            Click("HomeGrammar",async delegate {await ToggleWorkbenchGrammar();});
+            Click("HomeGrammar",RequestDeskGrammar);
             Click("HomePaste",PasteWorkbench);
             Click("HomeClear",delegate {
                 source.SelectAll();
@@ -46,6 +47,9 @@ namespace Pisces
             Click("HomeAllRecent",OpenRecent);
             Click("HeaderRecent",OpenRecent);
             Part<Grid>("WorkbenchPair").SizeChanged+=delegate {FitWorkbenchPair();};
+            Part<ScrollViewer>("HomeScroll").SizeChanged+=delegate {FitWorkbenchPair();};
+            Part<RadioButton>("ShowOriginal").Checked+=delegate {SetWorkbenchPane(true);};
+            Part<RadioButton>("ShowTranslation").Checked+=delegate {SetWorkbenchPane(true);};
 
             var home=Part<Grid>("Home");
             home.IsVisibleChanged+=delegate {
@@ -65,21 +69,69 @@ namespace Pisces
 
         void FitWorkbenchPair()
         {
+            if(rhineMoving)return;
+            if(rhineBench!=null){FitRhineWorkbench();return;}
             var pair=Part<Grid>("WorkbenchPair");
+            if(pair.ActualWidth<=0)return;
+            var source=Part<StackPanel>("WorkbenchSourcePane");
             var result=Part<Border>("WorkbenchResultPane");
-            bool stack=pair.ActualWidth<385;
-            Part<Button>("HomeModel").MaxWidth=Math.Max(68,Math.Min(228,pair.ActualWidth-140));
-            Part<TextBlock>("HomeModelId").MaxWidth=Math.Min(154,Part<Button>("HomeModel").MaxWidth-32);
-            double height=stack ? 84 : Math.Max(96,Math.Min(145,Math.Round(pair.ActualWidth*.21)));
-            Part<TextBox>("HomeSource").Height=height;
-            Part<TextBox>("HomeOutput").Height=height;
-            if((Grid.GetRow(result)==1)==stack)return;
-            Grid.SetColumnSpan(Part<StackPanel>("WorkbenchSourcePane"),stack ? 2 : 1);
-            Grid.SetRow(result,stack ? 1 : 0);
-            Grid.SetColumn(result,stack ? 0 : 1);
-            Grid.SetColumnSpan(result,stack ? 2 : 1);
-            result.BorderThickness=stack ? new Thickness(0,1,0,0) : new Thickness(1,0,0,0);
-            result.CornerRadius=stack ? new CornerRadius(0,0,13,13) : new CornerRadius(0,13,13,0);
+            var home=Part<Grid>("Home");
+            var scroll=Part<ScrollViewer>("HomeScroll");
+            // Use the stable workspace width: a scrollbar appearing must not change modes again.
+            bool narrow=home.ActualWidth<440;
+            bool shortView=home.ActualHeight<365;
+            Part<TextBlock>("ClipboardAction").Text=narrow?"剪贴板":"翻译剪贴板";
+            Part<TextBlock>("SnipAction").Text=narrow?"截图":"截图翻译";
+            Part<Border>("SnipCap").Visibility=Part<Border>("SelectCap").Visibility=
+                home.ActualWidth>=540?Visibility.Visible:Visibility.Collapsed;
+            bool switched=singlePane!=narrow;
+            singlePane=narrow;
+            var model=Part<Button>("HomeModel");
+            model.MaxWidth=Math.Max(82,Math.Min(228,home.ActualWidth-(narrow?130:165)));
+            Part<TextBlock>("HomeModelId").MaxWidth=Math.Min(154,model.MaxWidth-32);
+            Part<TextBlock>("WorkbenchTitle").FontSize=narrow || shortView?23:29;
+            Part<DockPanel>("WorkbenchHeading").Margin=new Thickness(0,0,0,shortView?7:15);
+            Part<ContentControl>("WorkbenchCard").Padding=new Thickness(shortView?8:12);
+            Part<DockPanel>("WorkbenchActions").Margin=new Thickness(0,shortView?5:9,0,0);
+            bool dense=narrow || shortView;
+            var inset=dense?new Thickness(10,6,10,7):new Thickness(12,8,12,10);
+            source.Margin=inset;
+            result.Padding=inset;
+            Grid.SetColumnSpan(source,narrow?2:1);
+            Grid.SetColumn(result,narrow?0:1);
+            Grid.SetColumnSpan(result,narrow?2:1);
+            result.BorderThickness=narrow?new Thickness():new Thickness(1,0,0,0);
+            result.CornerRadius=narrow?new CornerRadius(13):new CornerRadius(0,13,13,0);
+            Part<Border>("WorkbenchTabs").Visibility=narrow?Visibility.Visible:Visibility.Collapsed;
+            Part<TextBlock>("HomeSourceLanguage").Visibility=Part<TextBlock>("HomeLanguages").Visibility=narrow?Visibility.Collapsed:Visibility.Visible;
+            var length=Part<TextBlock>("HomeLength");
+            length.Visibility=dense?Visibility.Collapsed:Visibility.Visible;
+            var grammar=Part<Button>("HomeGrammar");
+            Grid.SetRow(grammar,dense?0:2);
+            grammar.HorizontalAlignment=dense?HorizontalAlignment.Right:HorizontalAlignment.Left;
+            grammar.VerticalAlignment=VerticalAlignment.Top;
+            grammar.Margin=dense?new Thickness(0,0,31,0):new Thickness(0,3,0,0);
+            double max=narrow?145:Math.Min(145,Math.Max(96,Math.Round(pair.ActualWidth*.21)));
+            double height=Math.Max(50,Math.Min(max,Math.Floor(scroll.ActualHeight-(shortView?119:dense?131:165))));
+            Part<TextBox>("HomeSource").Height=Part<TextBox>("HomeOutput").Height=height;
+            if(switched && narrow && workbenchResultReady && !source.IsKeyboardFocusWithin)
+                Part<RadioButton>("ShowTranslation").IsChecked=true;
+            SetWorkbenchPane(false);
+        }
+
+        void SetWorkbenchPane(bool animate)
+        {
+            if(rhineMoving)return;
+            if(rhineBench!=null){ShowDeskPane(animate);return;}
+            bool translated=singlePane && workbenchResultReady && Part<RadioButton>("ShowTranslation").IsChecked==true;
+            var source=Part<StackPanel>("WorkbenchSourcePane");
+            var result=Part<Border>("WorkbenchResultPane");
+            source.Visibility=translated?Visibility.Collapsed:Visibility.Visible;
+            result.Visibility=!singlePane || translated?Visibility.Visible:Visibility.Collapsed;
+            if(singlePane && animate && source.Parent!=null)
+                RevealWorkspace(translated?(FrameworkElement)result:source,translated?5:-5,0);
+            var grammar=Part<Border>("WorkbenchGrammar");
+            if(!translated && singlePane && grammar.Visibility==Visibility.Visible)CloseWorkbenchGrammar();
         }
 
         bool WorkbenchMatchesInput
@@ -112,7 +164,9 @@ namespace Pisces
                 string text=Clipboard.GetText();
                 if(String.IsNullOrWhiteSpace(text)){SetWorkbenchFeedback("剪贴板中没有文本。");return;}
                 if(text.Length>input.MaxLength){SetWorkbenchFeedback("文本过长，请分段粘贴。");return;}
-                input.Text=text;
+                // Pasting over an existing draft is one reversible edit.
+                input.SelectAll();
+                input.SelectedText=text;
                 input.CaretIndex=text.Length;
                 input.Focus();
             }
@@ -132,14 +186,24 @@ namespace Pisces
             var output=Part<TextBox>("HomeOutput");
             bool matches=WorkbenchMatchesInput;
             bool done=matches && workbenchReading.Result!=null;
+            bool arrived=done && !workbenchResultReady;
+            workbenchResultReady=done;
+            var translated=Part<RadioButton>("ShowTranslation");
+            translated.IsEnabled=done;
+            translated.Opacity=done?1:.55;
+            translated.ToolTip=done?DirectionLabel(workbenchReading):"翻译完成后查看译文";
+            if(!done)Part<RadioButton>("ShowOriginal").IsChecked=true;
+            else if(arrived && singlePane)translated.IsChecked=true;
             bool busy=workbenchReading!=null && requests.ContainsKey(workbenchReading);
             var submit=Part<Button>("HomeTranslate");
             submit.IsEnabled=!busy && !String.IsNullOrWhiteSpace(input.Text);
-            submit.Content=busy ? "翻译中…" : "翻译  →";
+            submit.Content=busy ? "翻译中…" : done ? "重新翻译" : "翻译";
+            submit.ToolTip=submit.Content+" · 在原文框按 Ctrl+Enter";
             Part<Button>("HomeCopy").IsEnabled=done;
             Part<Button>("HomeDetail").Visibility=done ? Visibility.Visible : Visibility.Collapsed;
             Part<Button>("HomeClear").Visibility=input.Text.Length==0 ? Visibility.Collapsed : Visibility.Visible;
             Part<TextBlock>("HomeLength").Text=input.Text.Length==0 ? "" : input.Text.Length.ToString("N0")+" / 30,000";
+            Part<RadioButton>("ShowOriginal").ToolTip=input.Text.Length==0?"输入原文":Part<TextBlock>("HomeLength").Text;
             Part<TextBlock>("HomeSourceHint").Visibility=input.Text.Length==0 ? Visibility.Visible : Visibility.Collapsed;
             Part<TextBlock>("HomeOutputHint").Visibility=done ? Visibility.Collapsed : Visibility.Visible;
             string answer=done ? workbenchReading.Result.Plain : "";
@@ -152,6 +216,7 @@ namespace Pisces
             Part<TextBlock>("HomeLanguages").Text=split<0 ? TranslationLanguage.Label(preferences.FirstLanguage) : direction.Substring(split+3);
             UpdateWorkbenchGrammar(done);
             SetWorkbenchFeedback(matches ? workbenchReading.Status : "");
+            SyncDesk(busy,arrived);
         }
 
         void WorkbenchHistoryChanged(string id)
@@ -178,6 +243,7 @@ namespace Pisces
         {
             if(quitting || revision!=workbenchHistoryRevision || !Part<Grid>("Home").IsVisible)return;
             var rows=Part<StackPanel>("HomeRecentRows");
+            if(rhineBench!=null && records.Length!=0){ShowDeskHistory(rows,records);return;}
             rows.Children.Clear();
             if(records.Length==0)
             {
@@ -187,7 +253,8 @@ namespace Pisces
             foreach(var item in records)
             {
                 var button=new Button {Style=(Style)view.Resources["Quiet"],HorizontalContentAlignment=HorizontalAlignment.Stretch,
-                    Padding=new Thickness(5,8,5,8),ToolTip=item.Meta};
+                    Padding=new Thickness(7,8,7,8),ToolTip=item.Title+"\n"+item.Preview+
+                        (String.IsNullOrWhiteSpace(item.Meta)?"":"\n"+item.Meta)};
                 var row=new DockPanel();
                 var arrow=new TextBlock {Text="›",Foreground=Muted,FontSize=17,Margin=new Thickness(9,0,1,0),VerticalAlignment=VerticalAlignment.Center};
                 DockPanel.SetDock(arrow,Dock.Right);
@@ -195,7 +262,8 @@ namespace Pisces
                 var text=new StackPanel();
                 text.Children.Add(new TextBlock {Text=String.IsNullOrWhiteSpace(item.Preview) ? item.Title : item.Preview,
                     TextTrimming=TextTrimming.CharacterEllipsis});
-                text.Children.Add(new TextBlock {Text=item.Title,FontSize=11,Foreground=Muted,TextTrimming=TextTrimming.CharacterEllipsis});
+                text.Children.Add(new TextBlock {Text=String.IsNullOrWhiteSpace(item.Meta)?item.Title:item.Meta,
+                    FontSize=12,Foreground=Muted,Margin=new Thickness(0,2,0,0),TextTrimming=TextTrimming.CharacterEllipsis});
                 row.Children.Add(text);
                 button.Content=row;
                 button.Click+=delegate {OpenRecent();OpenRecentDetail(item);};
@@ -244,6 +312,8 @@ namespace Pisces
                 CloseTranslationCommands();
                 SuspendSettings();
                 ShowHome();
+                Part<RadioButton>("ShowOriginal").IsChecked=true;
+                Part<ScrollViewer>("HomeScroll").ScrollToTop();
                 Part<TextBox>("HomeSource").Focus();
             });
             Click("ClipboardCommand",async delegate {

@@ -278,7 +278,7 @@ namespace Pisces
         }
     }
 
-    internal sealed class VocabStore
+    internal sealed partial class VocabStore
     {
         internal static readonly VocabStore Local = new VocabStore(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pisces", "Vocabulary"));

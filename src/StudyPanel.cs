@@ -32,6 +32,7 @@ namespace Pisces
             internal StudyStats PreviousActivity;
             internal long PreviousPlanTime;
             internal string PlanId;
+            internal bool Extra;
             internal bool RequeuedAdded;
             internal bool CompletedAdded;
             internal bool FirstPassCounted;
@@ -103,6 +104,7 @@ namespace Pisces
 
         void WireStudy()
         {
+            WirePractice();
             InitializeVocabViewport();
             Part<Grid>("StudyVocab").SizeChanged+=delegate {FitVocabForms();};
             StudyStats initStats;
@@ -130,7 +132,7 @@ namespace Pisces
             Click("StudyAutoSpeakBtn", ToggleAutoSpeak);
             Click("StudyAutoAiBtn", ToggleAutoAiEnrich);
             Click("StudyCardStarBtn", ToggleActiveCardStar);
-            Click("SummaryContinue", () => StartStudySession(studyMode, studyIncludeAll));
+            Click("SummaryContinue", ContinueStudy);
             Click("SummaryBack", ExitStudyToDashboard);
             Click("BackFromVocab", ExitStudyToDashboard);
             Click("BackFromBooks", ExitStudyToDashboard);
@@ -212,7 +214,7 @@ namespace Pisces
             addMeaning.KeyDown += submitAdd;
             addCtx.KeyDown += submitAdd;
 
-            foreach (var name in new[] { "StudyDashScroll", "WordbookCatalogScroll", "SavedPlansScroll" })
+            foreach (var name in new[] { "StudyDashScroll", "WordbookCatalogScroll", "SavedPlansScroll", "VocabFormScroll", "PracticeScroll" })
                 new ReaderScroll(Part<ScrollViewer>(name));
             Part<Grid>("StudyOverview").SizeChanged += delegate(object sender, SizeChangedEventArgs e) {
                 if(!e.WidthChanged)return;
@@ -277,8 +279,8 @@ namespace Pisces
         {
             if (view == null) return;
             var btn = Part<Button>("StudyAutoAiBtn");
-            btn.Foreground = studyAutoAiEnrich ? Accent : Muted;
-            btn.Background = studyAutoAiEnrich ? StudyHighlightBg : Brushes.Transparent;
+            btn.Foreground = studyAutoAiEnrich ? CardAccent : CardMuted;
+            btn.Background = studyAutoAiEnrich ? RhineActive?NightPanel:StudyHighlightBg : Brushes.Transparent;
             btn.Content = studyAutoAiEnrich ? "✦ AI详释" : "AI详释";
             btn.ToolTip = studyAutoAiEnrich
                 ? "翻开卡片时自动由 AI 补充完整释义与例句并本地缓存（点击关闭）"
@@ -301,11 +303,15 @@ namespace Pisces
             var glyph = Part<System.Windows.Shapes.Path>("StudyStarGlyph");
             var fill = starred ? Color.FromRgb(194, 222, 211) : Colors.Transparent;
             var stroke = starred ? Color.FromRgb(40, 95, 80) : Color.FromRgb(80, 99, 92);
+            if(RhineActive){
+                fill=starred?NightOrange.Color:Colors.Transparent;
+                stroke=starred?NightOrange.Color:NightInk.Color;
+            }
             var previous = (SolidColorBrush)glyph.Fill;
             var brush = new SolidColorBrush(fill);
             glyph.Fill = brush;
             glyph.Stroke = Frozen(stroke);
-            btn.Background = starred ? StudyHighlightBg : Brushes.Transparent;
+            btn.Background = starred && !RhineActive ? StudyHighlightBg : Brushes.Transparent;
             if (animate && WorkspaceMotion)
             {
                 brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(previous.Color, fill, TimeSpan.FromMilliseconds(185)));
@@ -338,7 +344,7 @@ namespace Pisces
             if (view == null) return;
             var btn = Part<Button>("StudyAutoSpeakBtn");
             btn.Content = studyAutoSpeak ? "\uE767" : "\uE74F";
-            btn.Foreground = studyAutoSpeak ? Accent : Muted;
+            btn.Foreground = studyAutoSpeak ? CardAccent : CardMuted;
             btn.ToolTip = studyAutoSpeak ? "切卡自动朗读：已开启（点击静音）" : "切卡自动朗读：已关闭（点击开启）";
         }
 
@@ -372,7 +378,7 @@ namespace Pisces
             try
             {
                 studyMorphIndex = await MorphIndex.Open();
-                if (StudySessionOpen && studyRevealed && activeCard != null && !changingStudyCard)
+                if (StudySessionOpen && studyRevealed && activeCard != null && !changingStudyCard && !ExtraPractice)
                 {
                     studyLocalMorph = AnalyzeStudyMorph(activeCard.Entry.Word);
                     RenderStudyMorph(true);
@@ -384,6 +390,9 @@ namespace Pisces
         void CloseStudy()
         {
             if (!StudyOpen) return;
+            PauseLesson();
+            var layer=Part<Grid>("PracticeLayer");
+            if(layer.IsVisible && layer.IsHitTestVisible)TogglePracticeOptions();
             CancelStudyAi();
             CloseStudyMorph();
             var wop = wordbookOp;
@@ -391,6 +400,7 @@ namespace Pisces
             if (wop != null) { wop.Cancel(); wop.Dispose(); }
             speech.StopFor(Part<Grid>("StudyPanel"));
             activeCard = null;
+            journey=null;retryWords=new StudySessionCard[0];studyQueue.Clear();studyCompleted.Clear();
             studyUndo.Clear();
             vocabSearchDelay.Stop();
             vocabSnapshot=null;
@@ -410,6 +420,8 @@ namespace Pisces
             bool switching = studyPage != activeName;
             bool animate = switching && slideX != 0 && StudyOpen && WorkspaceMotion;
             var previous = Part<Grid>(studyPage);
+            var inset=RhineActive?Part<Grid>("Workspace").Margin:new Thickness();
+            bool shiftExposure=RhineActive && (studyPage=="StudySession" || activeName=="StudySession");
             var next = Part<Grid>(activeName);
             if (fadingStudyPage != null)
             {
@@ -421,6 +433,7 @@ namespace Pisces
                 changingStudyCard = false;
                 studyCardMotion++;
                 studyPage = activeName;
+                if(RhineActive) SetRhineImmersion();
             }
             Panel.SetZIndex(next, 1);
             next.Visibility = Visibility.Visible;
@@ -433,12 +446,13 @@ namespace Pisces
                 previous.IsHitTestVisible = false;
                 KeyboardNavigation.SetTabNavigation(previous, KeyboardNavigationMode.None);
                 var previousOffset = previous.RenderTransform as TranslateTransform;
-                MoveStudyVisual(previous, previousOffset == null ? 0 : previousOffset.X, -slideX / 2, 0, previous.Opacity, 0, 135, delegate {
+                MoveStudyVisual(previous, previousOffset == null ? 0 : previousOffset.X, -slideX / 2, 0, previous.Opacity, 0, shiftExposure?105:135, delegate {
                     if (fadingStudyPage != previous) return;
                     HideStudyPage(previous);
                     fadingStudyPage = null;
                 });
-                MoveStudyVisual(next, slideX, 0, 0, 0, 1, 255, delay: 40);
+                // Let the bright dashboard clear before exposing the night card (and vice versa).
+                MoveStudyVisual(next, shiftExposure?0:slideX, 0, 0, 0, 1, shiftExposure?198:255, delay: shiftExposure?105:40);
             }
             else if (switching)
                 HideStudyPage(previous);
@@ -457,8 +471,14 @@ namespace Pisces
                     {
                         header.Visibility=Visibility.Visible;
                         header.Measure(new Size(ActualWidth,double.PositiveInfinity));
-                        previous.Margin=new Thickness(ActualWidth<715?-66:-164,
-                            34-header.DesiredSize.Height-(previous.Name=="StudySession"?9:0),0,0);
+                        previous.Margin=new Thickness(RhineActive?-RhineRailWidth(ActualWidth):(ActualWidth<715?-66:-164),
+                            34-header.DesiredSize.Height,0,0);
+                    }
+                    if(RhineActive){
+                        var changed=Part<Grid>("Workspace").Margin;
+                        var m=previous.Margin;
+                        previous.Margin=new Thickness(m.Left+inset.Left-changed.Left,m.Top+inset.Top-changed.Top,
+                            m.Right+inset.Right-changed.Right,m.Bottom+inset.Bottom-changed.Bottom);
                     }
                 }
                 header.Visibility=StudyFocusLayout?Visibility.Collapsed:Visibility.Visible;
@@ -475,7 +495,7 @@ namespace Pisces
         static void HideStudyPage(Grid page)
         {
             page.Visibility = Visibility.Collapsed;
-            page.Margin=page.Name=="StudySession"?new Thickness(0,-9,0,0):new Thickness();
+            page.Margin=new Thickness();
             page.BeginAnimation(OpacityProperty, null);
             page.Opacity = 1;
             page.RenderTransform = Transform.Identity;
@@ -519,6 +539,8 @@ namespace Pisces
         void FitStudyOverview(double width)
         {
             bool narrow=width<405;
+            Part<Button>("PracticeToggle").Padding=width<490 && !narrow?new Thickness(6,5,6,5):new Thickness(10,6,10,6);
+            Part<TextBlock>("PracticeLabel").Visibility=width<490 && !narrow?Visibility.Collapsed:Visibility.Visible;
             var plan=Part<Border>("StudyPlanInset");
             var daily=Part<StackPanel>("StudyDaily");
             Grid.SetColumnSpan(daily,narrow?2:1);
@@ -542,29 +564,71 @@ namespace Pisces
             var scroll = Part<ScrollViewer>("StudyCardScroll");
             double height = scroll.ActualHeight;
             if (scroll.ActualWidth <= 0 || height <= 0) return;
+            var body=(Grid)scroll.Parent;
+            bool shortCard=body.ActualHeight<365;
+            bool answering=shortCard && !studyRevealed && studyMode!=StudyModeKind.Flashcard;
+            // Reclaim the footer only while there are no actions in it. Size the
+            // typography against the outer body so revealing never resizes a word.
+            Grid.SetRowSpan(scroll,answering?2:1);
+            double footerHeight=shortCard?62:74;
+            body.RowDefinitions[1].Height=new GridLength(footerHeight);
+            Part<Grid>("StudyCardFooter").Margin=shortCard?new Thickness(12,4,12,6):new Thickness(18,8,18,14);
+            height=Math.Max(1,body.ActualHeight-footerHeight);
             bool compact=scroll.ActualWidth<500;
             var modeLabel=Part<TextBlock>("StudyTrainingName");
-            modeLabel.Visibility=compact || String.IsNullOrEmpty(modeLabel.Text)?Visibility.Collapsed:Visibility.Visible;
+            modeLabel.Visibility=(compact && (!ExtraPractice || scroll.ActualWidth<405)) || String.IsNullOrEmpty(modeLabel.Text)?Visibility.Collapsed:Visibility.Visible;
             Part<Grid>("StudyProgressTrack").Visibility=compact?Visibility.Collapsed:Visibility.Visible;
             Part<TextBlock>("StudyProgressText").MaxWidth=compact?65:160;
             Part<Border>("StudyProgressPill").Margin=scroll.ActualWidth<405 ? new Thickness(0,0,57,0) : new Thickness();
             double room = Math.Min(scroll.ActualWidth / 16, height / 19);
             double wordSize = Math.Max(31, Math.Min(studyMode == StudyModeKind.Quiz ? 45 : 54, 22 + room));
-            Part<TextBlock>("StudyHeroWord").FontSize = wordSize;
+            var word=Part<TextBlock>("StudyHeroWord");
+            double usable=Math.Max(100,Math.Min(654,scroll.ActualWidth-42)-(RhineActive?18:72));
+            if(word.Text.Length>6){
+                var font=new Typeface(word.FontFamily,word.FontStyle,word.FontWeight,word.FontStretch);
+                var measure=new FormattedText(word.Text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,
+                    font,wordSize,word.Foreground,VisualTreeHelper.GetDpi(word).PixelsPerDip);
+                if(measure.Width>usable-4)wordSize=Math.Max(23,Math.Floor(wordSize*(usable-4)/measure.Width));
+            }
+            word.FontSize=wordSize;
+            var ipa=Part<TextBlock>("StudyHeroIpa");
+            ipa.MaxWidth=Math.Max(60,usable-(studyInstrument!=null?68:34));
+            ipa.TextWrapping=TextWrapping.Wrap;
+            ipa.TextAlignment=TextAlignment.Center;
             Part<Border>("StudyMeaningFrame").MinHeight = studyMode == StudyModeKind.Flashcard ? Math.Min(84, Math.Max(12,(height-240)*.44)) : 0;
-            Part<Border>("StudyContextBox").MinHeight = Math.Round(Math.Max(62, Math.Min(90, (height-150)*.32)));
+            var contextBox=Part<Border>("StudyContextBox");
+            contextBox.MinHeight=shortCard?38:Math.Round(Math.Max(62,Math.Min(90,(height-150)*.32)));
+            contextBox.Padding=shortCard?new Thickness(11,6,8,6):new Thickness(18,8,16,11);
+            var sentence=Part<TextBlock>("StudyContextText");
+            sentence.FontSize=shortCard?14.5:16.5;
+            sentence.LineHeight=shortCard?21:25;
+            Grid.SetRow(sentence,shortCard?0:1);
+            Grid.SetColumnSpan(sentence,shortCard?1:2);
+            Part<TextBlock>("StudyContextLabel").Visibility=shortCard?Visibility.Collapsed:Visibility.Visible;
+            var generate=Part<Button>("StudyGenExample");
+            generate.ContentTemplate=shortCard?(DataTemplate)generate.FindResource("ExampleActionIcon"):null;
+            if(studyInstrument!=null)FitRhineCard(shortCard,scroll.ActualWidth);
+            else sentence.Margin=new Thickness();
+            FitDefinitionButton(shortCard);
+            Part<TextBlock>("StudyQuizTitle").Visibility=shortCard?Visibility.Collapsed:Visibility.Visible;
             // Anchor the word above center in both flashcard states. Extra content
             // grows downward, so revealing a meaning doesn't pull the whole card up.
             double top = Math.Max(4, Math.Min(24, (height - 275) * .075));
             if (studyMode == StudyModeKind.Flashcard)
                 top = Math.Min(118, 5 + Math.Max(0, height - 365) * .32);
             var card = Part<StackPanel>("StudyCardRoot");
-            var margin = new Thickness(10, Math.Round(top), 10, 12);
+            var margin = new Thickness(10, Math.Round(top), 10, studyInstrument!=null && shortCard ? 4 : 12);
             var options = Part<UniformGrid>("StudyQuizOptions");
-            options.Columns = scroll.ActualWidth < 410 ? 1 : 2;
-            options.InvalidateMeasure();
+            options.Columns=scroll.ActualWidth<330?1:2;
+            foreach(Button option in options.Children){
+                option.MinHeight=shortCard?38:48;
+                option.Padding=shortCard?new Thickness(7,4,7,4):new Thickness(12,8,12,8);
+                option.Margin=new Thickness(4,0,4,shortCard?5:8);
+                var badge=(Border)((DockPanel)option.Content).Children[0];
+                badge.Margin=new Thickness(0,0,shortCard?6:11,0);
+            }
             if (card.Margin != margin) card.Margin = margin;
-            if(!studyRevealed)
+            if(!studyRevealed || studyMode==StudyModeKind.Spelling)
             {
                 var hero=Part<StackPanel>("StudyFlashHeader");
                 var example=Part<Border>("StudyContextFrame");
@@ -573,6 +637,11 @@ namespace Pisces
                 double width=Math.Max(100,Math.Min(654,scroll.ActualWidth-42));
                 var available=new Size(width,double.PositiveInfinity);
                 var prompt=studyMode==StudyModeKind.Spelling?spell:hero;
+                if(studyScope!=null){
+                    // Text inlines may have changed on the same tick as the preceding card.
+                    prompt.InvalidateMeasure();
+                    example.InvalidateMeasure();
+                }
                 prompt.Measure(available);
                 example.Measure(available);
                 quiz.Measure(available);
@@ -580,10 +649,26 @@ namespace Pisces
                 double reserved=Part<Border>("StudyMeaningFrame").MinHeight;
                 double gap=hasText?Math.Min(18,reserved):0;
                 double group=prompt.DesiredSize.Height+gap+(hasText?example.DesiredSize.Height:0)+quiz.DesiredSize.Height;
-                double start=Math.Max(top, Math.Round((height-group)*(hasText?.47:.43)));
+                double promptHeight=answering && studyMode==StudyModeKind.Quiz?body.ActualHeight:height;
+                double start=Math.Max(top, Math.Round((promptHeight-group)*(hasText?.47:.43)));
+                if(studyInstrument!=null)FitRhineScope(scroll.ActualWidth,height,prompt.DesiredSize.Height,
+                    hasText?example.DesiredSize.Height:0,ref start,ref gap);
+                if(studyMode==StudyModeKind.Spelling){
+                    // Reserve real scroll extent for the centered prompt, including on short screens.
+                    card.Margin=new Thickness(10,start,10,12);
+                    PlacePrompt(prompt,0);
+                    PlacePrompt(example,0);
+                    PlacePrompt(quiz,0);
+                    return;
+                }
                 double y=Math.Round(start-top);
                 double contextY=hasText ? Math.Round(y+gap-reserved) : 0;
                 PlacePrompt(prompt,y);
+                // Leave the reticle at its measured origin when the word lifts on reveal.
+                if(studyScope!=null){
+                    PlacePrompt(studyScope,y+studyAxisShift);
+                    RefreshStudyFlow();
+                }
                 PlacePrompt(example,contextY);
                 PlacePrompt(quiz,contextY);
             }
@@ -594,20 +679,22 @@ namespace Pisces
             element.RenderTransform=y==0 ? Transform.Identity : new TranslateTransform(0,y);
         }
 
-        static bool SettlePrompt(FrameworkElement element)
+        static bool SettlePrompt(FrameworkElement element,int delay)
         {
             var position=element.RenderTransform as TranslateTransform;
             if(position==null || position.Y==0)return false;
-            MoveStudyVisual(element,0,0,position.Y,1,1,225);
+            MoveStudyVisual(element,0,0,position.Y,1,1,delay>0?198:225,delay:delay);
             return true;
         }
 
         void ExitStudyToDashboard()
         {
+            PauseLesson();
             CancelStudyAi();
             CloseStudyMorph();
             speech.StopFor(Part<Grid>("StudyPanel"));
             activeCard = null;
+            journey=null;retryWords=new StudySessionCard[0];studyQueue.Clear();studyCompleted.Clear();
             studyUndo.Clear();
             ShowStudySubpage("StudyDashboard", -DepthShift);
             RefreshStudyDashboard();
@@ -640,10 +727,12 @@ namespace Pisces
             Part<TextBlock>("StudyActivePlanTitle").ToolTip = plan == null ? null : plan.Name;
             var planProgress = Part<TextBlock>("StudyActivePlanProgress");
             planProgress.Visibility = plan == null ? Visibility.Collapsed : Visibility.Visible;
+            double bookRatio=0;
             if (plan != null)
             {
                 int learned = plan.LearnedCount();
-                SetStudyProgress(Part<Border>("StudyBookBar"),(double)learned/Math.Max(1,plan.TotalCount));
+                bookRatio=(double)learned/Math.Max(1,plan.TotalCount);
+                if(rhinePlan==null)SetStudyProgress(Part<Border>("StudyBookBar"),bookRatio);
                 planProgress.Text = learned.ToString(CultureInfo.InvariantCulture) + " / " + plan.TotalCount.ToString(CultureInfo.InvariantCulture);
                 AutomationProperties.SetName(planProgress, "词书已学 " + learned + " 词，共 " + plan.TotalCount + " 词");
             }
@@ -652,20 +741,25 @@ namespace Pisces
             Part<TextBlock>("StudyStreakText").Text = streak > 0 ? "连续学习 " + streak + " 天" : "从今天开始";
             Part<TextBlock>("StudyRecordText").Text = masteredCount > 0 ? "已掌握 " + masteredCount + " 词" : "";
             Part<Button>("StudyGoalBtn").ToolTip = "当前目标 " + goal + " 词。点击切换每日目标（10、20、30、50 词）";
-            DrawStudyTodayProgress(Math.Min(1, (double)today / goal));
+            studyTodayRatio=Math.Min(1, (double)today / goal);
+            studyPlanRatio=bookRatio;
+            DrawStudyTodayProgress(studyTodayRatio);
 
             int readyCount = dueCount + newCount;
             bool hasAny = all.Length > 0 || (plan != null && plan.TotalCount > 0);
             var queueLabel = Part<TextBlock>("StudyQueueText");
             queueLabel.Text = !hasAny ? "选一本词书，或从生词本添加单词"
-                : readyCount == 0 ? "今天没有待学的词"
+                : readyCount == 0 ? "当前没有到期的复习词"
                 : dueCount + " 待复习 · " + newCount + " 新词";
             queueLabel.ToolTip = readyCount > 0 ? dueCount + " 词待复习 · " + newCount + " 词待新学" : null;
-            Part<Button>("StartStudyCards").Content = !hasAny ? "挑选词书  →" : readyCount > 0 ? "开始学习  →" : "开始温习  →";
+            Part<Button>("StartStudyCards").Content = !hasAny ? "挑选词书" : readyCount > 0 ? "开始学习" : "开始温习";
             Part<Button>("StartStudyQuiz").IsEnabled = hasAny;
             Part<Button>("StartStudySpell").IsEnabled = hasAny;
             Part<Button>("StartStudyReviewAll").IsEnabled = hasAny;
+            if(rhinePlan!=null)rhinePlan.Update(studyTodayRatio,studyPlanRatio);
 
+            ShowBookmark(plan);
+            ShowWeakPractice(all,plan);
             if (studyDetailsOpen)
             {
                 RenderEbbinghausBars(all, plan, starredKeys);
@@ -675,6 +769,7 @@ namespace Pisces
             UpdateStudyBadge();
         }
 
+        double studyTodayRatio,studyPlanRatio;
         void DrawStudyTodayProgress(double ratio)
         {
             const double radius=22.5;
@@ -788,14 +883,14 @@ namespace Pisces
                 grid.Children.Add(new TextBlock { Text = r.Item1, FontSize = 12, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center });
 
                 var track = new Grid { Height = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 8, 0) };
-                track.Children.Add(new Border { Background = Frozen(Color.FromRgb(233, 242, 235)), CornerRadius = new CornerRadius(3) });
+                track.Children.Add(new Border { Background = RhineActive ? RhineArt.Ink("#E7E6DF") : Frozen(Color.FromRgb(233, 242, 235)), CornerRadius = new CornerRadius(RhineActive?0:3) });
                 if (r.Item2 > 0)
                 {
                     double ratio = Math.Max(0.04, (double)r.Item2 / total);
                     var fillGrid = new Grid();
                     fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
                     fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0, 1.0 - ratio), GridUnitType.Star) });
-                    fillGrid.Children.Add(new Border { Background = r.Item3, CornerRadius = new CornerRadius(3) });
+                    fillGrid.Children.Add(new Border { Background = RhineActive ? RhineArt.Ink(r==rows[rows.Length-1]?"#E47C1C":"#20221E") : r.Item3, CornerRadius = new CornerRadius(RhineActive?0:3) });
                     track.Children.Add(fillGrid);
                 }
                 Grid.SetColumn(track, 1);
@@ -827,8 +922,8 @@ namespace Pisces
                 col.Children.Add(new Border
                 {
                     Width = 14, Height = barH,
-                    CornerRadius = new CornerRadius(4, 4, 2, 2),
-                    Background = val == 0 ? Frozen(Color.FromRgb(233, 242, 235)) : (i == 0 ? Accent : Frozen(Color.FromRgb(129, 179, 163))),
+                    CornerRadius = RhineActive ? new CornerRadius() : new CornerRadius(4, 4, 2, 2),
+                    Background = RhineActive ? RhineArt.Ink(val==0?"#D8D7D1":i==0?"#F28A25":"#242621") : val == 0 ? Frozen(Color.FromRgb(233, 242, 235)) : (i == 0 ? Accent : Frozen(Color.FromRgb(129, 179, 163))),
                     HorizontalAlignment = HorizontalAlignment.Center
                 });
                 col.Children.Add(new TextBlock { Text = label, FontSize = 10.5, Foreground = i == 0 ? Accent : Muted, FontWeight = i == 0 ? FontWeights.SemiBold : FontWeights.Normal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) });
@@ -851,9 +946,9 @@ namespace Pisces
                 var pill = new Border
                 {
                     Width = 22, Height = 22,
-                    CornerRadius = new CornerRadius(11),
+                    CornerRadius = new CornerRadius(RhineActive?0:11),
                     Margin = new Thickness(3, 0, 0, 0),
-                    Background = studied ? Accent : Frozen(Color.FromRgb(233, 242, 235)),
+                    Background = RhineActive ? RhineArt.Ink(studied?"#20221E":"#EBEAE5") : studied ? Accent : Frozen(Color.FromRgb(233, 242, 235)),
                     BorderBrush = isToday ? Accent : Brushes.Transparent,
                     BorderThickness = new Thickness(isToday && !studied ? 1.5 : 0),
                     ToolTip = d.ToString("MM-dd") + (studied ? " · 已复习 " + count + " 词" : " · 未打卡"),
@@ -898,7 +993,17 @@ namespace Pisces
                 cards = WordbookStore.Local.BuildPrioritySession(VocabStore.Local, true, cap, now);
             if (cards.Length == 0) { OpenWordbooks(false); return; }
 
-            LaunchQueue(cards, mode, includeAll);
+            StudyJourney route=null;
+            if(mode==StudyModeKind.Flashcard && !includeAll){
+                var options=practice.Copy();
+                if(options.Mode==0)options.Group=cards.Length;
+                route=new StudyJourney(cards,options,VocabStore.Local);
+            }
+            if(mode==StudyModeKind.Spelling){
+                var listening=practice.Copy();listening.Cue=2;
+                route=new StudyJourney(cards,listening,VocabStore.Local,true);
+            }
+            LaunchQueue(cards,mode,includeAll,route);
         }
 
         void StartSingleWordStudy(VocabEntry single)
@@ -916,14 +1021,21 @@ namespace Pisces
             LaunchQueue(new[] { card }, StudyModeKind.Flashcard, false);
         }
 
-        void LaunchQueue(StudySessionCard[] cards, StudyModeKind mode, bool includeAll)
+        void LaunchQueue(StudySessionCard[] cards, StudyModeKind mode, bool includeAll,StudyJourney route=null,LessonBookmark resume=null)
         {
             TryLoadCachedMorphIndex();
             studyQueue.Clear();
             studyCompleted.Clear();
             studyUndo.Clear();
-            foreach (var c in cards) studyQueue.Add(c);
-            studyTotalPlanned = cards.Length;
+            bookmark=null;
+            var plan=WordbookStore.Local.ActivePlan();
+            lessonPlan=plan==null?null:plan.Id;
+            lessonDay=DateTime.Today;
+            journey=route;
+            originMode=mode;
+            if(route==null)studyQueue.AddRange(cards);
+
+            studyTotalPlanned = route==null?cards.Length:route.Total;
             studyFirstPassCorrect = 0;
             studyMode = mode;
             studyIncludeAll = includeAll;
@@ -934,7 +1046,25 @@ namespace Pisces
             ShowStudySubpage("StudySession", DepthShift);
             SetStudyProgress(Part<Border>("StudySessionBar"), 0, false);
             FitStudyCard();
-            PresentNextStudyCard(false);
+            if(resume==null){PresentNextStudyCard(false);return;}
+            foreach(var answer in route.Answers.Where(a=>a.Step.Stage==LessonStage.Learn)){
+                studyCompleted.Add(answer.Step.Card);
+                if(answer.Score>=3)studyFirstPassCorrect++;
+            }
+            SetJourneyCard();
+            studyRevealed=false;
+            RenderActiveStudyCard(false,false,resume);
+            if(route.SpellingNow){
+                var input=Part<TextBox>("StudySpellInput");
+                input.Text=resume.Draft;
+                input.CaretIndex=Math.Min(input.Text.Length,resume.Caret);
+                usedHint=resume.Hint;
+                if(resume.Revealed)CheckSpellingInput();
+            }else if(resume.Revealed){
+                if(studyMode==StudyModeKind.Quiz)PickQuizOption(resume.Pick);
+                else RevealStudyCard(false,true);
+            }
+            if(studyAutoSpeak && !resume.Revealed && route.SpellingNow && SpellCue==2)SpeakStudyEntry(activeCard.Entry);
         }
 
         void ChangeStudyCard(Action present, bool backwards = false)
@@ -959,29 +1089,37 @@ namespace Pisces
         void PresentNextStudyCard(bool animateCard)
         {
             CancelStudyAi();
-            if (studyQueue.Count == 0) { ShowStudySummary(); return; }
-            activeCard = studyQueue[0];
-            studyQueue.RemoveAt(0);
+            if(journey!=null)SetJourneyCard();
+            else{
+                if (studyQueue.Count == 0) { ShowStudySummary(); return; }
+                activeCard = studyQueue[0];
+                studyQueue.RemoveAt(0);
+            }
             studyRevealed = false;
             RenderActiveStudyCard(animateCard);
-            if (studyAutoSpeak) SpeakStudyEntry(activeCard.Entry);
+            if(studyAutoSpeak && (studyMode!=StudyModeKind.Spelling || SpellCue==2))SpeakStudyEntry(activeCard.Entry);
         }
 
-        void RenderActiveStudyCard(bool animateCard, bool backwards = false)
+        void RenderActiveStudyCard(bool animateCard, bool backwards = false,LessonBookmark resume=null)
         {
             if (activeCard == null) return;
             var entry = activeCard.Entry;
 
+            usedHint=answerRight=false;
+            Part<Button>("PracticeNext").Visibility=Visibility.Collapsed;
+            Part<Border>("StudyProgressPill").ToolTip=null;
             int done = studyCompleted.Count;
             int total = Math.Max(1, studyTotalPlanned);
             Part<TextBlock>("StudyTrainingName").Text=studyMode==StudyModeKind.Quiz?"语境选义":
                 studyMode==StudyModeKind.Spelling?"听音拼写":studyIncludeAll?"自由温习":"";
             Part<TextBlock>("StudyProgressText").Text = Math.Min(done + 1, total) + " / " + total + (activeCard.Requeued ? " · 巩固中" : "");
+            Part<Button>("StudyAutoAiBtn").Visibility=ExtraPractice?Visibility.Collapsed:Visibility.Visible;
             Part<Button>("StudyUndoBtn").IsEnabled = studyUndo.Count > 0;
             UpdateStudyStar();
 
-            SetStudyProgress(Part<Border>("StudySessionBar"), (double)done / total);
+            if(journey==null)SetStudyProgress(Part<Border>("StudySessionBar"), (double)(done+(RhineActive?1:0)) / total);
 
+            if(journey!=null)UpdateJourneyHeader();
             bool isSpell = studyMode == StudyModeKind.Spelling;
             bool isQuiz = studyMode == StudyModeKind.Quiz;
             bool isFlash = studyMode == StudyModeKind.Flashcard;
@@ -997,8 +1135,10 @@ namespace Pisces
 
             var prompt = Part<TextBlock>("StudySpellPrompt");
             prompt.Inlines.Clear();
-            MarkdownDocument.AddInlines(prompt.Inlines, entry.PrimaryMeaning(), Accent);
-            Part<TextBlock>("StudySpellIpa").Text = pronunciation;
+            string meaning=entry.PrimaryMeaning();
+            if(isSpell && SpellCue==2)prompt.Inlines.Add(new Run(studyAutoSpeak?"听发音，拼出单词":"点击发音，拼出单词"));
+            else MarkdownDocument.AddInlines(prompt.Inlines, String.IsNullOrWhiteSpace(meaning)?"点击发音，拼出单词":meaning, CardAccent);
+            Part<TextBlock>("StudySpellIpa").Text = isSpell?(SpellCue==2?"重听  Ctrl+R":"听发音  Ctrl+R"):pronunciation;
             var spellInput = Part<TextBox>("StudySpellInput");
             spellInput.Text = "";
             spellInput.IsEnabled = true;
@@ -1012,10 +1152,16 @@ namespace Pisces
             ResetStudyFrame(Part<Border>("StudyChoicesFrame"));
             choices.Visibility=Visibility.Visible;
             Fade(choices,1,false);
-            Part<TextBlock>("StudyChoiceResult").Visibility=Visibility.Collapsed;
 
             var quizArea = Part<StackPanel>("StudyQuizArea");
-            if (isQuiz) BuildQuizOptions(entry);
+            if (isQuiz){
+                BuildQuizOptions(entry,resume);
+                if(ExtraPractice && (quizChoices.Length<2 || String.IsNullOrWhiteSpace(meaning))){
+                    journey.ReplaceQuizWithRecall();
+                    isQuiz=false;isFlash=true;studyMode=StudyModeKind.Flashcard;
+                    UpdateJourneyHeader();
+                }
+            }
             quizArea.Visibility = isQuiz ? Visibility.Visible : Visibility.Collapsed;
 
             var reveal = Part<Button>("StudyRevealBtn");
@@ -1038,11 +1184,19 @@ namespace Pisces
             Part<Button>("StudyGenDict").IsEnabled = true;
             Part<Button>("StudyGenExample").IsEnabled = true;
             RenderStudyContext(entry, isSpell);
+            if(isSpell && SpellCue==0 && journey!=null && journey.Current.Stage!=LessonStage.Retry && Part<Border>("StudyContextFrame").Visibility!=Visibility.Visible)
+                Part<TextBlock>("StudyTrainingName").Text="看义拼写";
             Fade(Part<StackPanel>("StudyFlashHeader"),1,false);
             UpdateRateButtonLabels(entry);
             studyCardScroll.ToTop();
-
+            ShowStudyScope(backwards);
             FitStudyCard();
+            if(studyScope!=null && Part<ScrollViewer>("StudyCardScroll").ViewportHeight<=0){
+                var pending=activeCard;
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(delegate {
+                    if(studyScope!=null && StudySessionOpen && activeCard==pending && !studyRevealed)FitStudyCard();
+                }));
+            }
             var card = Part<StackPanel>("StudyCardRoot");
             card.IsHitTestVisible = true;
             var footer = Part<Grid>("StudyCardFooter");
@@ -1066,7 +1220,7 @@ namespace Pisces
                 Part<Grid>("StudySession").Focus();
         }
 
-        void BuildQuizOptions(VocabEntry entry)
+        void BuildQuizOptions(VocabEntry entry,LessonBookmark resume)
         {
             var host = Part<UniformGrid>("StudyQuizOptions");
             host.Children.Clear();
@@ -1074,19 +1228,29 @@ namespace Pisces
 
             string correct = entry.PrimaryMeaning();
             if (String.IsNullOrWhiteSpace(correct)) correct = entry.Word;
-            var plan = WordbookStore.Local.ActivePlan();
-            var distractors = VocabStore.Local.DistractorMeanings(entry.Key, correct, 3, plan == null ? null : plan.Words);
-            var list = new List<string> { correct };
-            list.AddRange(distractors);
-
-            var rng = new Random(Environment.TickCount ^ entry.Key.GetHashCode() ^ studyCompleted.Count);
-            for (int i = list.Count - 1; i > 0; i--)
-            {
-                int j = rng.Next(i + 1);
-                string tmp = list[i]; list[i] = list[j]; list[j] = tmp;
+            pickedChoice=-1;
+            // The dictionary can be enriched after a question is generated.
+            // Preserve both the original options and their answer key as one unit.
+            if(resume!=null && resume.Choices!=null){
+                quizChoices=resume.Choices;
+                quizCorrectIndex=resume.Correct;
             }
-            quizChoices = list.ToArray();
-            quizCorrectIndex = Array.IndexOf(quizChoices, correct);
+            else
+            {
+                var plan = WordbookStore.Local.ActivePlan();
+                var distractors = VocabStore.Local.DistractorMeanings(entry.Key, correct, 3, plan == null ? null : plan.Words);
+                var list = new List<string> { correct };
+                list.AddRange(distractors);
+
+                var rng = new Random(Environment.TickCount ^ entry.Key.GetHashCode() ^ studyCompleted.Count);
+                for (int i = list.Count - 1; i > 0; i--)
+                {
+                    int j = rng.Next(i + 1);
+                    string tmp = list[i]; list[i] = list[j]; list[j] = tmp;
+                }
+                quizChoices = list.ToArray();
+                quizCorrectIndex = Array.IndexOf(quizChoices, correct);
+            }
 
             for (int i = 0; i < quizChoices.Length; i++)
             {
@@ -1094,15 +1258,15 @@ namespace Pisces
                 var row = new DockPanel();
                 var keycap = new Border
                 {
-                    Width = 26, Height = 26, CornerRadius = new CornerRadius(9),
-                    Background = Frozen(Color.FromRgb(233, 242, 235)),
+                    Width = 26, Height = 26, CornerRadius = new CornerRadius(RhineActive?0:9),
+                    Background = RhineActive?NightChip:Frozen(Color.FromRgb(233, 242, 235)),
                     Margin = new Thickness(0, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock { Text = (i + 1).ToString(CultureInfo.InvariantCulture), FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = Accent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                    Child = new TextBlock { Text = (i + 1).ToString(CultureInfo.InvariantCulture), FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = CardAccent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
                 };
                 DockPanel.SetDock(keycap, Dock.Left);
                 row.Children.Add(keycap);
-                var choice = new TextBlock { FontSize = 14, Foreground = (Brush)view.FindResource("Ink"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-                MarkdownDocument.AddInlines(choice.Inlines, quizChoices[i], Accent);
+                var choice = new TextBlock { FontSize = 14, Foreground = CardInk, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+                MarkdownDocument.AddInlines(choice.Inlines, quizChoices[i], CardAccent);
                 row.Children.Add(choice);
 
                 var btn = new Button
@@ -1111,9 +1275,13 @@ namespace Pisces
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     Padding = new Thickness(12, 8, 12, 8), MinHeight=48,
                     Margin = new Thickness(4,0,4,8),
-                    Background = Brushes.White,
-                    BorderBrush = (Brush)view.FindResource("Line")
+                    Background = RhineActive?NightPanel:Brushes.White,
+                    BorderBrush = RhineActive?NightEdge:(Brush)view.FindResource("Line")
                 };
+                if(studyInstrument!=null){
+                    NightButton(btn,false);
+                    if(WorkspaceMotion)RhineScope.Exposure(keycap,0,.22,40+i*42,.35,166+i*42,1);
+                }
                 AutomationProperties.SetName(btn, (i + 1) + " " + MarkdownDocument.InlineText(quizChoices[i]));
                 btn.Click += delegate { PickQuizOption(idx); };
                 quizOptionButtons.Add(btn);
@@ -1124,7 +1292,9 @@ namespace Pisces
         void PickQuizOption(int idx)
         {
             if (activeCard == null || changingStudyCard || studyRevealed || idx < 0 || idx >= quizOptionButtons.Count) return;
+            pickedChoice=idx;
             bool right = idx == quizCorrectIndex;
+            answerRight=right;
 
             for (int i = 0; i < quizOptionButtons.Count; i++)
             {
@@ -1136,20 +1306,20 @@ namespace Pisces
                 {
                     var mark=(TextBlock)badge.Child;
                     mark.Text=i==quizCorrectIndex?"✓":"×";
-                    mark.Foreground=Brushes.White;
+                    mark.Foreground=RhineActive?NightBlack:Brushes.White;
                     mark.FontSize=15;
-                    badge.Background=i==quizCorrectIndex?StudyGreenInk:StudyCoralInk;
+                    badge.Background=i==quizCorrectIndex?CardGreen:CardCoral;
                     MoveStudyVisual(mark,0,0,2,0,1,145);
                 }
                 if (i == quizCorrectIndex)
                 {
-                    btn.Background = StudyGreenBg;
-                    btn.BorderBrush = StudyGreenBorder;
+                    btn.Background = RhineActive?NightPanel:StudyGreenBg;
+                    btn.BorderBrush = RhineActive?NightGreen:StudyGreenBorder;
                 }
                 else if (i == idx && !right)
                 {
-                    btn.Background = StudyCoralBg;
-                    btn.BorderBrush = StudyCoralBorder;
+                    btn.Background = RhineActive?NightPanel:StudyCoralBg;
+                    btn.BorderBrush = RhineActive?NightCoral:StudyCoralBorder;
                 }
                 else
                 {
@@ -1157,19 +1327,13 @@ namespace Pisces
                 }
             }
             var choices=Part<StackPanel>("StudyChoices");
-            var result=Part<TextBlock>("StudyChoiceResult");
             var selected=activeCard;
             MoveStudyVisual(choices,0,0,0,1,0,100,delegate {
                 if(activeCard!=selected || !StudySessionOpen || changingStudyCard)return;
                 ResizeStudyFrame(Part<Border>("StudyChoicesFrame"),delegate {
                     choices.Visibility=Visibility.Collapsed;
-                    result.Visibility=Visibility.Visible;
-                    result.Inlines.Clear();
-                    if(!right)result.Inlines.Add(new Run("×  "+MarkdownDocument.InlineText(quizChoices[idx])+"     "){Foreground=StudyCoralInk});
-                    result.Inlines.Add(new Run("✓  "+MarkdownDocument.InlineText(quizChoices[quizCorrectIndex])){Foreground=StudyGreenInk,FontWeight=FontWeights.SemiBold});
                 },true);
-                MoveStudyVisual(result,0,0,3,0,1,155);
-            },delay:320);
+            },delay:225);
             RevealStudyCard(!right);
         }
 
@@ -1191,8 +1355,10 @@ namespace Pisces
             var content = frame.Child;
             // A nested panel may still have the previous card's DesiredSize until the next layout pass.
             content.InvalidateMeasure();
-            content.Measure(new Size(width, double.PositiveInfinity));
-            double to = Math.Max(frame.MinHeight, content.DesiredSize.Height);
+            var p=frame.Padding;
+            var b=frame.BorderThickness;
+            content.Measure(new Size(Math.Max(0,width-p.Left-p.Right-b.Left-b.Right), double.PositiveInfinity));
+            double to = Math.Max(frame.MinHeight, content.DesiredSize.Height+p.Top+p.Bottom+b.Top+b.Bottom);
             if (Math.Abs(to - from) < 1.1)
             {
                 ResetStudyFrame(frame);
@@ -1214,6 +1380,15 @@ namespace Pisces
             var label = Part<TextBlock>(name);
             label.Text = message ?? "";
             label.Visibility = String.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        void BeginStudyGeneration(string status)
+        {
+            if(studyInstrument!=null){
+                LightStudyField(false);
+                TraceStudySection("Sentence",22);
+            }
+            SetStudyExampleStatus(status);
         }
 
         void SetStudyExampleStatus(string message)
@@ -1238,7 +1413,9 @@ namespace Pisces
             string sentence = generated ? entry.ExampleEn : entry.Context;
             bool hasSentence = !String.IsNullOrWhiteSpace(sentence);
             var changeExample = Part<Button>("StudyGenExample");
-            bool hideEmpty=!hasSentence && !studyRevealed;
+            bool hideEmpty=!hasSentence && (!studyRevealed || ExtraPractice);
+            if(maskWord && !studyRevealed && (SpellCue!=0 || !hasSentence ||
+                StudyWordMatches(MarkdownDocument.InlineText(sentence),entry.Word).Count==0))hideEmpty=true;
             bool wasEmpty=frame.Visibility!=Visibility.Visible;
             frame.Visibility=hideEmpty?Visibility.Collapsed:Visibility.Visible;
             if(hideEmpty)
@@ -1251,22 +1428,25 @@ namespace Pisces
                 textBlock.Visibility=Visibility.Collapsed;
                 return;
             }
-            if(wasEmpty && animate)MoveStudyVisual(frame,0,0,3,0,1,160);
+            if(wasEmpty && animate)MoveStudyVisual(frame,0,0,3,0,1,160,delay:studyScope!=null && studyScope.IsVisible?125:0);
             else if(!animate)Fade(frame,1,false);
             string previousText=textBlock.Text;
             string previousTranslation=translation.Visibility==Visibility.Visible ? translation.Text : null;
             ResizeStudyFrame(frame, delegate {
                 if(hasSentence)SetStudyStatus("StudyExampleStatus",null);
                 label.Text = hasSentence && !generated ? "摘录" : "例句";
-                box.ToolTip = generated && !String.IsNullOrWhiteSpace(entry.Context) && entry.ExampleEn != entry.Context
+                box.ToolTip = !maskWord && generated && !String.IsNullOrWhiteSpace(entry.Context) && entry.ExampleEn != entry.Context
                     ? MarkdownDocument.InlineText(entry.Context) : null;
                 changeExample.Content = generated ? "换一句" : "AI 生成例句";
-                changeExample.Visibility = studyRevealed ? Visibility.Visible : Visibility.Collapsed;
+                bool showAction=studyRevealed && !ExtraPractice;
+                if(studyInstrument!=null && animate && showAction && changeExample.Visibility!=Visibility.Visible)
+                    MoveStudyVisual(changeExample,0,0,0,0,1,135,delay:115);
+                changeExample.Visibility = showAction ? Visibility.Visible : Visibility.Collapsed;
                 Part<Button>("StudySpeakContextBtn").Visibility = hasSentence ? Visibility.Visible : Visibility.Collapsed;
                 textBlock.Visibility = hasSentence || Part<TextBlock>("StudyExampleStatus").Visibility != Visibility.Visible
                     ? Visibility.Visible : Visibility.Collapsed;
                 textBlock.Inlines.Clear();
-                textBlock.Foreground = hasSentence ? (Brush)view.FindResource("Ink") : Muted;
+                textBlock.Foreground = hasSentence ? CardInk : CardMuted;
                 if (hasSentence)
                     AddStudyExampleInlines(textBlock, sentence, entry.Word, maskWord);
                 else
@@ -1274,11 +1454,15 @@ namespace Pisces
                 translation.Inlines.Clear();
                 if (generated && studyRevealed && !String.IsNullOrWhiteSpace(entry.ExampleZh))
                 {
-                    MarkdownDocument.AddInlines(translation.Inlines, entry.ExampleZh, Muted);
+                    MarkdownDocument.AddInlines(translation.Inlines, entry.ExampleZh, CardMuted);
                     translation.Visibility = Visibility.Visible;
                 }
                 else translation.Visibility = Visibility.Collapsed;
             }, animate);
+            if(studyInstrument!=null && animate){
+                TraceStudySection("Sentence",wasEmpty?145:92);
+                if(changeExample.Visibility==Visibility.Visible)SignalStudyAction(changeExample,168);
+            }
             // Existing English stays steady when its translation or controls appear.
             if(animate && !wasEmpty && textBlock.Text!=previousText)MoveStudyVisual(textBlock,0,0,2,.25,1,155);
             else if(!animate)Fade(textBlock,1,false);
@@ -1287,13 +1471,18 @@ namespace Pisces
             else if(!animate)Fade(translation,1,false);
         }
 
+        static MatchCollection StudyWordMatches(string plain,string word)
+        {
+            return Regex.Matches(plain,@"(?<![\p{L}\p{N}])"+Regex.Escape(word)+@"(?:s|es|ed|ing)?(?![\p{L}\p{N}])",
+                RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+        }
+
         void AddStudyExampleInlines(TextBlock target, string sentence, string word, bool mask)
         {
             string plain = MarkdownDocument.InlineText(sentence);
-            var matches = Regex.Matches(plain, @"(?<![\p{L}\p{N}])" + Regex.Escape(word) + @"(?:s|es|ed|ing)?(?![\p{L}\p{N}])",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            var matches = StudyWordMatches(plain,word);
             int offset = 0, next = 0;
-            MarkdownDocument.AddInlines(target.Inlines, sentence, Accent, (inlines, text) => {
+            MarkdownDocument.AddInlines(target.Inlines, sentence, CardAccent, (inlines, text) => {
                 int end = offset + text.Length;
                 int position = offset;
                 while (next < matches.Count && matches[next].Index < end)
@@ -1305,13 +1494,13 @@ namespace Pisces
                     if (!mask)
                     {
                         inlines.Add(new Run(text.Substring(start - offset, position - start)) {
-                            Foreground = Accent, FontWeight = FontWeights.SemiBold
+                            Foreground = CardAccent, FontWeight = FontWeights.SemiBold
                         });
                     }
                     else if (start == match.Index)
                     {
-                        var blank = new Border { Width = 36, Height = 13, CornerRadius = new CornerRadius(6),
-                            Background = StudyHighlightBg, Margin = new Thickness(2, 0, 2, 0) };
+                        var blank = new Border { Width = 36, Height = 13, CornerRadius = new CornerRadius(RhineActive?0:6),
+                            Background = RhineActive?NightChip:StudyHighlightBg, Margin = new Thickness(2, 0, 2, 0) };
                         AutomationProperties.SetName(blank, "待拼写");
                         inlines.Add(new InlineUIContainer(blank) { BaselineAlignment = BaselineAlignment.Center });
                     }
@@ -1323,6 +1512,16 @@ namespace Pisces
             });
         }
 
+        void FitDefinitionButton(bool compact)
+        {
+            var button=Part<Button>("StudyGenDict");
+            var list=Part<StackPanel>("StudyMeaningList");
+            bool beside=compact && list.Children.Count==1 && button.Visibility==Visibility.Visible;
+            Grid.SetRow(button,beside?0:1);
+            button.HorizontalAlignment=beside?HorizontalAlignment.Right:HorizontalAlignment.Center;
+            list.Margin=beside?new Thickness(73,0,73,0):new Thickness();
+        }
+
         void PopulateStudyMeaning(VocabEntry entry, bool animate = false)
         {
             var list = Part<StackPanel>("StudyMeaningList");
@@ -1331,27 +1530,42 @@ namespace Pisces
             bool hasSenses = senses.Length > 0;
             ResizeStudyFrame(frame, delegate {
                 list.Children.Clear();
+                // Keep the selected and correct meanings together above the example.
+                // A long sentence must not push the result underneath the rating bar.
+                string choice=null;
+                if(studyMode==StudyModeKind.Quiz && studyRevealed && quizCorrectIndex>=0 && pickedChoice>=0){
+                    choice=MarkdownDocument.InlineText(quizChoices[quizCorrectIndex]);
+                    var feedback=new TextBlock {FontSize=16,LineHeight=24,TextWrapping=TextWrapping.Wrap,
+                        TextAlignment=TextAlignment.Center,Margin=new Thickness(0,0,0,hasSenses?4:0)};
+                    if(pickedChoice!=quizCorrectIndex)
+                        feedback.Inlines.Add(new Run("×  "+MarkdownDocument.InlineText(quizChoices[pickedChoice])+"     "){Foreground=CardCoral});
+                    feedback.Inlines.Add(new Run("✓  "+choice){Foreground=CardGreen,FontWeight=FontWeights.SemiBold});
+                    list.Children.Add(feedback);
+                }
                 foreach (var s in senses)
                 {
                     var meaning = new TextBlock { FontSize = 15, LineHeight = 23, TextWrapping = TextWrapping.Wrap,
                         TextAlignment = TextAlignment.Center, Margin = new Thickness(1, 0, 1, 3) };
                     if (!String.IsNullOrWhiteSpace(s.Pos))
-                        meaning.Inlines.Add(new Run(s.Pos + "  ") { FontStyle = FontStyles.Italic, Foreground = Accent, FontSize = 12.5, FontWeight = FontWeights.SemiBold });
-                    MarkdownDocument.AddInlines(meaning.Inlines, s.Meaning, Accent);
+                        meaning.Inlines.Add(new Run(s.Pos + "  ") { FontStyle = FontStyles.Italic, Foreground = CardAccent, FontSize = 12.5, FontWeight = FontWeights.SemiBold });
+                    MarkdownDocument.AddInlines(meaning.Inlines, s.Meaning, CardAccent);
                     list.Children.Add(meaning);
                 }
-                if (studyMode!=StudyModeKind.Spelling && !hasSenses && !String.IsNullOrWhiteSpace(entry.Translation))
+                if ((studyMode!=StudyModeKind.Spelling || SpellCue==2) && !hasSenses && !String.IsNullOrWhiteSpace(entry.Translation)
+                    && (choice==null || !String.Equals(choice.Trim(),MarkdownDocument.InlineText(entry.Translation).Trim(),StringComparison.Ordinal)))
                 {
                     var meaning = new TextBlock { FontSize = 17, LineHeight = 24, FontWeight = FontWeights.SemiBold,
                         TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
-                    MarkdownDocument.AddInlines(meaning.Inlines, entry.Translation, Accent);
+                    MarkdownDocument.AddInlines(meaning.Inlines, entry.Translation, CardAccent);
                     list.Children.Add(meaning);
                 }
                 list.Visibility=list.Children.Count==0 ? Visibility.Collapsed : Visibility.Visible;
                 list.InvalidateMeasure();
-                Part<Button>("StudyGenDict").Visibility = !hasSenses && LanguageRouting.DictionaryTerm(entry.Word, "en") != null
+                Part<Button>("StudyGenDict").Visibility = !ExtraPractice && !hasSenses && LanguageRouting.DictionaryTerm(entry.Word, "en") != null
                     ? Visibility.Visible : Visibility.Collapsed;
+                FitDefinitionButton(((Grid)Part<ScrollViewer>("StudyCardScroll").Parent).ActualHeight<365);
             }, animate);
+            if(animate && studyInstrument!=null)TraceStudySection("Definition",54);
             if (animate) MoveStudyVisual(list, 0, 0, 3, .58, 1, 205);
             else Fade(list, 1, false);
         }
@@ -1388,6 +1602,14 @@ namespace Pisces
                     foreach (var part in lesson.Parts.Concat(lesson.Roots))
                         chips.Children.Add(BuildMorphChip(part, lesson));
             }, animate);
+            if(animate && studyInstrument!=null){
+                TraceStudySection("Formation",24);
+                int start=68;
+                foreach(UIElement chip in chips.Children){
+                    var part=chip as Button;
+                    if(part!=null)SignalStudyAction(part,Math.Min(280,start+=32));
+                }
+            }
             if (animate) MoveStudyVisual(chips, 0, 0, 3, .45, 1, 200);
             else Fade(chips, 1, false);
         }
@@ -1400,7 +1622,8 @@ namespace Pisces
             var frame = Part<Border>("StudyMorphFrame");
             frame.Visibility = Visibility.Visible;
             RenderStudyMorph(false);
-            MoveStudyVisual(frame, 0, 0, 6, 0, 1, 245, delay: 45);
+            MoveStudyVisual(frame, 0, 0, 6, 0, 1, 245, delay: studyScope!=null && studyScope.IsVisible?160:45);
+            TraceStudySection("Formation",234);
             var profile = preferences.Active;
             if (CurrentStudyAiMorph() == null && profile != null && profile.HasCredentials() &&
                 (preferences.AutoMorph == AutoMorphMode.Always || preferences.AutoMorph == AutoMorphMode.PreferLocal && studyLocalMorph == null))
@@ -1431,6 +1654,7 @@ namespace Pisces
             using (var operation = new CancellationTokenSource())
             {
                 studyMorphOp = operation;
+                if(studyInstrument!=null)LightStudyField(false);
                 SetStudyStatus("StudyMorphStatus", null);
                 RenderStudyMorph(true);
                 try
@@ -1484,11 +1708,12 @@ namespace Pisces
         Button BuildMorphChip(MorphPart part, MorphLesson lesson)
         {
             var text = new TextBlock { TextWrapping = TextWrapping.Wrap };
-            text.Inlines.Add(new Run(part.Form) { FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Accent });
+            text.Inlines.Add(new Run(part.Form) { FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = CardAccent });
             if (!String.IsNullOrWhiteSpace(part.Hint))
-                text.Inlines.Add(new Run("  " + part.Hint) { FontSize = 12, Foreground = Muted });
-            var button = new Button { Content = text, Style = (Style)view.FindResource("Quiet"), Background = StudyHighlightBg,
+                text.Inlines.Add(new Run("  " + part.Hint) { FontSize = 12, Foreground = CardMuted });
+            var button = new Button { Content = text, Style = (Style)view.FindResource("Quiet"), Background = RhineActive?NightChip:StudyHighlightBg,
                 Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 5, 4), ToolTip = part.Kind + " · 查看同类词" };
+            if(studyInstrument!=null)NightButton(button,false);
             AutomationProperties.SetName(button, part.Form + " 的同类词");
             button.Click += delegate { ShowStudyFamily(part, lesson); };
             return button;
@@ -1514,7 +1739,7 @@ namespace Pisces
                 family.Children.Clear();
                 foreach (var word in words)
                 {
-                    var button = new Button { Content = word.Word, Style = (Style)view.FindResource("Quiet"), Foreground = Accent,
+                    var button = new Button { Content = word.Word, Style = (Style)view.FindResource("Quiet"), Foreground = CardAccent,
                         FontSize = 12, Padding = new Thickness(6, 4, 6, 4), ToolTip = word.Gloss };
                     button.Click += async delegate {
                         var center = button.PointToScreen(new Point(button.ActualWidth / 2, button.ActualHeight / 2));
@@ -1524,9 +1749,10 @@ namespace Pisces
                     family.Children.Add(button);
                 }
                 if (words.Length == 0)
-                    family.Children.Add(new TextBlock { Text = "暂无相关词", FontSize = 11.5, Foreground = Muted });
+                    family.Children.Add(new TextBlock { Text = "暂无相关词", FontSize = 11.5, Foreground = CardMuted });
                 family.Visibility = Visibility.Visible;
             }, true);
+            TraceStudySection("Formation",45);
             MoveStudyVisual(family, 0, 0, 4, 0, 1, 205);
         }
 
@@ -1538,13 +1764,14 @@ namespace Pisces
             Part<TextBlock>("StudyRateEasySub").Text = StudyScheduler.PreviewInterval(entry, 4);
         }
 
-        void RevealStudyCard(bool missed)
+        void RevealStudyCard(bool missed,bool resuming=false)
         {
             if (!StudySessionOpen || activeCard == null || changingStudyCard || studyRevealed) return;
             studyRevealed = true;
-            bool lift=SettlePrompt(Part<StackPanel>(studyMode==StudyModeKind.Spelling?"StudySpellHeader":"StudyFlashHeader"));
-            SettlePrompt(Part<Border>("StudyContextFrame"));
-            SettlePrompt(Part<StackPanel>("StudyQuizArea"));
+            int lead=SettleStudyScope();
+            bool lift=SettlePrompt(Part<StackPanel>(studyMode==StudyModeKind.Spelling?"StudySpellHeader":"StudyFlashHeader"),lead);
+            SettlePrompt(Part<Border>("StudyContextFrame"),lead);
+            SettlePrompt(Part<StackPanel>("StudyQuizArea"),lead);
             var answer = Part<StackPanel>("StudyRevealArea");
             var meaningFrame = Part<Border>("StudyMeaningFrame");
             ResizeStudyFrame(meaningFrame, delegate {
@@ -1552,8 +1779,9 @@ namespace Pisces
                 answer.Visibility = Visibility.Visible;
                 PopulateStudyMeaning(activeCard.Entry);
             }, true);
-            MoveStudyVisual(answer, 0, 0, 3, 0, 1, 175, delay: lift?95:0);
+            MoveStudyVisual(answer, 0, 0, 3, 0, 1, 175, delay: lift?95+lead/2:0);
             RenderStudyContext(activeCard.Entry, false, true);
+            FitStudyCard();
 
             var revealButton = Part<Button>("StudyRevealBtn");
             if (revealButton.Visibility == Visibility.Visible)
@@ -1566,10 +1794,15 @@ namespace Pisces
             }
             var ratings = Part<UniformGrid>("StudyRateRow");
             Part<Grid>("StudyCardFooter").Visibility = Visibility.Visible;
-            ratings.Visibility = Visibility.Visible;
-            MoveStudyVisual(ratings, 0, 0, 3, 0, 1, 155, delay: 55);
+            if(ExtraPractice){
+                ShowPracticeNext();
+            }else{
+                ratings.Visibility = Visibility.Visible;
+                MoveStudyVisual(ratings, 0, 0, 3, 0, 1, 155, delay: studyInstrument==null?55:92);
+            }
+            SignalStudyAnswer();
             Part<Grid>("StudySession").Focus();
-            ShowStudyMorph();
+            if(!ExtraPractice)ShowStudyMorph();
             var revealedCard = activeCard;
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate {
                 if (!StudySessionOpen || activeCard != revealedCard || !studyRevealed || changingStudyCard) return;
@@ -1579,8 +1812,9 @@ namespace Pisces
                 if (belowViewport > 0)
                     studyCardScroll.ToOffset(scroll.VerticalOffset + belowViewport + 12);
             }));
+            if(ExtraPractice)return;
             if (missed && !activeCard.Requeued) activeCard.MissedFirst = true;
-            MaybeAutoEnrichActiveCard();
+            if(!resuming)MaybeAutoEnrichActiveCard();
         }
 
         void MaybeAutoEnrichActiveCard()
@@ -1602,7 +1836,7 @@ namespace Pisces
             CancelStudyAi();
             var op = new CancellationTokenSource();
             studyAiOp = op;
-            if (needExample) SetStudyExampleStatus("正在生成例句…");
+            if (needExample) BeginStudyGeneration("正在生成例句…");
             try
             {
                 var dummy = new Reading { Selection = entry.Word, FirstLanguage = "zh", SecondLanguage = "en" };
@@ -1661,6 +1895,7 @@ namespace Pisces
             int match = 0;
             while (match < cur.Length && match < expected.Length && Char.ToLowerInvariant(cur[match]) == Char.ToLowerInvariant(expected[match]))
                 match++;
+            if(match<expected.Length || cur.Length!=expected.Length)usedHint=true;
             int nextLen = Math.Min(expected.Length, match + 1);
             input.Text = expected.Substring(0, nextLen);
             input.CaretIndex = input.Text.Length;
@@ -1673,31 +1908,26 @@ namespace Pisces
             var input = Part<TextBox>("StudySpellInput");
             string typed = (input.Text ?? "").Trim();
             string expected = activeCard.Entry.Word.Trim();
-            bool correct = String.Equals(typed, expected, StringComparison.OrdinalIgnoreCase);
+            var diff=new SpellingDiff(typed,expected);
+            bool correct=answerRight=diff.Correct;
+            Part<TextBlock>("StudySpellIpa").Text=Part<TextBlock>("StudyHeroIpa").Text;
 
             var fb = Part<TextBlock>("StudySpellFeedback");
             fb.Inlines.Clear();
             fb.Visibility = Visibility.Visible;
             if (correct)
             {
-                fb.Inlines.Add(new Run("✓ 拼写完全正确：") { Foreground = StudyGreenInk, FontWeight = FontWeights.SemiBold });
-                fb.Inlines.Add(new Run(expected) { Foreground = StudyGreenInk, FontWeight = FontWeights.Bold });
+                fb.Inlines.Add(new Run(usedHint?"提示后拼对  ":"✓  ") { Foreground = CardGreen, FontWeight = FontWeights.SemiBold });
+                fb.Inlines.Add(new Run(expected) { Foreground = CardGreen, FontWeight = FontWeights.Bold });
             }
             else
             {
-                fb.Inlines.Add(new Run("正确拼写：") { Foreground = Muted, FontSize = 13 });
-                for (int i = 0; i < expected.Length; i++)
-                {
-                    bool ok = i < typed.Length && Char.ToLowerInvariant(typed[i]) == Char.ToLowerInvariant(expected[i]);
-                    fb.Inlines.Add(new Run(expected[i].ToString())
-                    {
-                        Foreground = ok ? StudyGreenInk : StudyCoralInk,
-                        FontWeight = FontWeights.Bold,
-                        TextDecorations = ok ? null : TextDecorations.Underline
-                    });
+                if(typed.Length>0){
+                    fb.Inlines.Add(new Run(diff.Description()+"   "){Foreground=CardCoral,FontSize=12});
+                    SpellLine(fb,typed,diff.Input,true);
+                    fb.Inlines.Add(new Run("   →   "){Foreground=CardMuted});
                 }
-                if (typed.Length > 0)
-                    fb.Inlines.Add(new Run("   （输入：" + typed + "）") { Foreground = Muted, FontSize = 12.5 });
+                SpellLine(fb,expected,diff.Target,false);
             }
             var controls=Part<DockPanel>("StudySpellControls");
             controls.Visibility=Visibility.Hidden;
@@ -1705,6 +1935,24 @@ namespace Pisces
             input.IsEnabled = false;
             Part<Button>("StudySpellHintBtn").IsEnabled = false;
             Part<Button>("StudySpellCheckBtn").IsEnabled = false;
+            if(ExtraPractice){
+                studyRevealed=true;
+                if(SpellCue==2){
+                    var prompt=Part<TextBlock>("StudySpellPrompt");
+                    prompt.Inlines.Clear();
+                    MarkdownDocument.AddInlines(prompt.Inlines,activeCard.Entry.PrimaryMeaning(),CardAccent);
+                    MoveStudyVisual(prompt,0,0,2,.38,1,155);
+                }
+                if(Part<Border>("StudyContextFrame").Visibility==Visibility.Visible)
+                    RenderStudyContext(activeCard.Entry,false,true);
+                ShowPracticeNext();
+                TraceStudySection("Spelling",38);
+                SignalStudyAction(Part<Button>("PracticeNext"),108);
+                FitStudyCard();
+                Part<Grid>("StudySession").Focus();
+                if(fb.ActualHeight>0)fb.BringIntoView();
+                return;
+            }
             RevealStudyCard(!correct);
         }
 
@@ -1713,7 +1961,9 @@ namespace Pisces
             if (!StudySessionOpen || activeCard == null || !studyRevealed || changingStudyCard) return;
             CancelStudyAi();
             CloseStudyMorph();
+            if(ExtraPractice){CompletePractice();return;}
             var card = activeCard;
+            if(journey!=null)VocabStore.Local.WeakSkills(card.Entry.Key);
             bool isStarredNow = VocabStore.Local.Contains(card.Entry.Word);
             var snapshot = new StudyUndoRecord
             {
@@ -1748,6 +1998,15 @@ namespace Pisces
             }
             if (updated != null) card.Entry = updated;
 
+            if(journey!=null){
+                journey.Advance(rating);
+                studyCompleted.Add(card);
+                snapshot.CompletedAdded=true;
+                if(rating>=3){studyFirstPassCorrect++;snapshot.FirstPassCounted=true;}
+                studyUndo.Push(snapshot);
+                AdvancePractice();
+                return;
+            }
             if (rating <= 1)
             {
                 card.MissedFirst = true;
@@ -1789,13 +2048,20 @@ namespace Pisces
             CancelStudyAi();
             CloseStudyMorph();
             var rec = studyUndo.Peek();
+            if(rec.Extra){
+                journey.Undo();
+                studyUndo.Pop();
+                ChangeStudyCard(delegate{SetJourneyCard();studyRevealed=false;RenderActiveStudyCard(true,true);},true);
+                return;
+            }
             if (rec.PreviousStar != null && VocabStore.Local.Contains(rec.PreviousStar.Word))
                 VocabStore.Local.RestoreSnapshot(rec.PreviousStar);
             if (!String.IsNullOrWhiteSpace(rec.PlanId))
                 WordbookStore.Local.RestorePlanSnapshot(rec.PlanId,rec.PreviousEntry.Key,rec.PreviousPlan,rec.PreviousPlanTime);
             VocabStore.Local.RestoreActivity(rec.PreviousActivity);
             studyUndo.Pop();
-            if (activeCard != null) studyQueue.Insert(0, activeCard);
+            if(journey!=null){journey.Undo();SetJourneyCard();}
+            else if (activeCard != null) studyQueue.Insert(0, activeCard);
             if (rec.RequeuedAdded)
             {
                 int idx = studyQueue.FindIndex(c => c.Requeued && c.Entry.Key == rec.Card.Entry.Key);
@@ -1817,7 +2083,7 @@ namespace Pisces
         void ShowStudySummary()
         {
             activeCard = null;
-            int count = studyCompleted.Count;
+            int count = journey==null?studyCompleted.Count:journey.Total;
             int accuracy = count > 0 ? (int)Math.Round(100.0 * studyFirstPassCorrect / count) : 100;
             var stats = VocabStore.Local.GetStats();
             var now = DateTime.Now;
@@ -1826,12 +2092,14 @@ namespace Pisces
             Part<TextBlock>("SummaryCount").Text = count + " 词";
             Part<TextBlock>("SummaryAccuracy").Text = accuracy + "%";
             Part<TextBlock>("SummaryStreak").Text = streak + " 天";
-            Part<TextBlock>("SummaryAccuracyLabel").Text = studyMode == StudyModeKind.Flashcard ? "首轮通过率" : "首答正确率";
+            Part<TextBlock>("SummaryAccuracyLabel").Text = journey!=null?"首次记住率":studyMode == StudyModeKind.Flashcard ? "首轮通过率" : "首答正确率";
             Part<TextBlock>("StudySummarySubtitle").Text = "已保存学习进度 · 今日已学 " + stats.TodayCount(now) + " 词";
 
+            if(journey!=null && journey.PracticeOnly)
+                Part<TextBlock>("StudySummarySubtitle").Text="拼写练习 · 不重复计入今日词数";
             var chips = Part<WrapPanel>("SummaryWordChips");
             chips.Children.Clear();
-            foreach (var item in studyCompleted)
+            if(journey==null)foreach (var item in studyCompleted)
             {
                 chips.Children.Add(new Border
                 {
@@ -1841,6 +2109,8 @@ namespace Pisces
                     Child = new TextBlock { Text = item.Entry.Word, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = item.MissedFirst ? StudyAmberInk : Accent }
                 });
             }
+            WritePracticeSummary();
+            studyMode=originMode;
             ShowStudySubpage("StudySummary", DepthShift);
             UpdateStudyBadge();
         }
@@ -1882,6 +2152,11 @@ namespace Pisces
             var label = Part<TextBlock>(studyMode == StudyModeKind.Spelling ? "StudySpellIpa" : "StudyHeroIpa");
             string updated = entry.DisplayIpa();
             if (String.IsNullOrWhiteSpace(updated) || label.Text == updated) return;
+            if(studyInstrument!=null && studyMode!=StudyModeKind.Spelling){
+                ((StackPanel)label.Parent).Margin=new Thickness(34,0,0,0);
+                var speaker=Part<Button>("StudySpeakBtn");
+                speaker.BeginAnimation(OpacityProperty,WorkspaceMotion?Transition(.15,1,190):null);
+            }
             label.Text = updated;
             MoveStudyVisual(label, 0, 0, 3, .4, 1, 190);
         }
@@ -1897,7 +2172,7 @@ namespace Pisces
             studyAiOp = op;
             var btn = Part<Button>("StudyGenDict");
             btn.IsEnabled = false;
-            SetStudyExampleStatus("正在补全释义…");
+            BeginStudyGeneration("正在补全释义…");
             try
             {
                 var dummy = new Reading { Selection = entry.Word, FirstLanguage = "zh", SecondLanguage = "en" };
@@ -1934,7 +2209,7 @@ namespace Pisces
             studyAiOp = op;
             var btn = Part<Button>("StudyGenExample");
             btn.IsEnabled = false;
-            SetStudyExampleStatus("正在生成例句…");
+            BeginStudyGeneration("正在生成例句…");
             try
             {
                 string pos = entry.Senses != null && entry.Senses.Length > 0 ? (entry.Senses[0].Pos ?? "") : "";
@@ -1982,13 +2257,21 @@ namespace Pisces
             FitVocabForms();
             if(name==null)return;
             Part<ScrollViewer>("VocabFormScroll").ScrollToTop();
-            RevealWorkspace(Part<Border>(name),0,-6);
+            if(!RhineActive)RevealWorkspace(Part<Border>(name),0,-6);
             Part<TextBox>(adding?"AddWordInput":"BatchImportInput").Focus();
         }
         void FitVocabForms()
         {
             var scroll=Part<ScrollViewer>("VocabFormScroll");
-            bool compact=vocabForm!=null && Part<Grid>("StudyVocab").ActualHeight<450;
+            var panel=Part<Grid>("StudyVocab");
+            bool small=panel.ActualWidth<400;
+            Part<TextBlock>("VocabTitle").FontSize=small?22:29;
+            foreach(var name in new[]{"ToggleAddWord","ToggleBatchImport","ExportVocabCsv"}){
+                var btn=Part<Button>(name);
+                btn.FontSize=small?13:14;
+                btn.Padding=small?new Thickness(7,5,7,5):new Thickness(11,6,11,6);
+            }
+            bool compact=vocabForm!=null && panel.ActualHeight<450;
             scroll.Visibility=vocabForm==null?Visibility.Collapsed:Visibility.Visible;
             Grid.SetRow(scroll,compact?3:1);
             Part<StackPanel>("VocabFilters").Visibility=compact?Visibility.Collapsed:Visibility.Visible;
@@ -2490,7 +2773,7 @@ namespace Pisces
                 var plan = WordbookStore.Local.CreatePlan(books, forceShuffle);
                 selectedBookIds.Clear();
                 Part<TextBlock>("StudyBooksHint").Text = "已创建新计划「" + plan.Name + "」（" + plan.TotalCount + " 词），历史计划已自动存档。";
-                StartStudySession(studyMode, false);
+                StartStudySession(StudyModeKind.Flashcard, false);
             }
             catch (Exception ex)
             {
@@ -2567,7 +2850,7 @@ namespace Pisces
                 };
                 mainBtn.Click += delegate {
                     if (isActive || TryChangeWordbookPlan(() => WordbookStore.Local.ActivatePlan(plan.Id)))
-                        StartStudySession(studyMode, false);
+                        StartStudySession(StudyModeKind.Flashcard, false);
                 };
                 var delBtn = new Button
                 {
@@ -2670,6 +2953,10 @@ namespace Pisces
             if (!StudyOpen) return false;
             if (e.Key == Key.Escape && !e.IsRepeat)
             {
+                if(studyPage=="StudyDashboard" && Part<Grid>("PracticeLayer").IsVisible){
+                    if(!Part<Grid>("PracticeLayer").IsHitTestVisible)return true;
+                    TogglePracticeOptions();e.Handled=true;return true;
+                }
                 if (StudySessionOpen || StudyVocabOpen || StudySummaryOpen || StudyBooksOpen) ExitStudyToDashboard();
                 else CloseStudy();
                 e.Handled = true;
@@ -2723,7 +3010,7 @@ namespace Pisces
             }
 
             if (Keyboard.Modifiers != ModifierKeys.None) return false;
-            if (studyRevealed && (number > 0 || submit))
+            if (studyRevealed && (number > 0 && !ExtraPractice || submit))
             {
                 GradeStudyCard(number > 0 ? number : 3);
                 e.Handled = true;

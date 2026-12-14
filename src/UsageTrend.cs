@@ -12,9 +12,19 @@ namespace Pisces
 {
     internal sealed class UsageTrend : Canvas
     {
-        static readonly Brush Ink=Frozen(Color.FromRgb(40,95,80));
-        static readonly Brush Muted=Frozen(Color.FromRgb(80,99,92));
-        static readonly Brush Rule=Frozen(Color.FromRgb(215,231,222));
+        static readonly Brush DefaultInk=Frozen(Color.FromRgb(40,95,80));
+        static readonly Brush DefaultMuted=Frozen(Color.FromRgb(80,99,92));
+        static readonly Brush DefaultRule=Frozen(Color.FromRgb(215,231,222));
+        bool rhine;
+        Brush Ink,Rule,Muted;
+        internal void SetPalette(bool useRhine)
+        {
+            rhine=useRhine;
+            Ink=rhine?RhineArt.Ink("#151812"):DefaultInk;
+            Rule=rhine?RhineArt.Ink("#D7D6CF"):DefaultRule;
+            Muted=rhine?RhineArt.Ink("#52534F"):DefaultMuted;
+            if(data!=null)Draw(false);
+        }
         // Shared brushes never change; frozen ones skip change tracking.
         static Brush Frozen(Color color){var brush=new SolidColorBrush(color);brush.Freeze();return brush;}
         readonly TextBlock readout;
@@ -29,7 +39,7 @@ namespace Pisces
 
         internal UsageTrend(TextBlock readout)
         {
-            this.readout=readout;
+            this.readout=readout;SetPalette(false);
             Background=Brushes.Transparent;Focusable=true;ClipToBounds=true;
             AutomationProperties.SetName(this,"时间趋势，用左右方向键逐点查看");
             SizeChanged+=delegate {Draw(false);};
@@ -105,13 +115,13 @@ namespace Pisces
                 }
                 var area=new PointCollection(points);
                 area.Add(new Point(X(end-1),bottom));area.Add(new Point(X(start),bottom));
-                plot.Children.Add(new Polygon {Points=area,Fill=new LinearGradientBrush(Color.FromArgb(53,80,149,129),Color.FromArgb(5,80,149,129),90)});
+                plot.Children.Add(new Polygon {Points=area,Fill=rhine?RhineArt.Wash("#58CADF54","#04BCE133",90):new LinearGradientBrush(Color.FromArgb(53,80,149,129),Color.FromArgb(5,80,149,129),90)});
                 plot.Children.Add(new Polyline {Points=points,Stroke=Ink,StrokeThickness=2.4,StrokeLineJoin=PenLineJoin.Round});
                 var last=points[points.Count-1];
-                var dot=new Ellipse {Width=6,Height=6,Fill=Ink};SetLeft(dot,last.X-3);SetTop(dot,last.Y-3);plot.Children.Add(dot);
+                var dot=new Ellipse {Width=6,Height=6,Fill=rhine?RhineArt.Ink("#ED7E18"):Ink};SetLeft(dot,last.X-3);SetTop(dot,last.Y-3);plot.Children.Add(dot);
                 start=end;
             }
-            if(animate && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast){
+            if(animate && LensWindow.WorkspaceMotion){
                 var full=new Rect(0,0,ActualWidth,ActualHeight);
                 var clip=new RectangleGeometry(full);plot.Clip=clip;
                 clip.BeginAnimation(RectangleGeometry.RectProperty,new RectAnimation(new Rect(0,0,LeftEdge,ActualHeight),full,TimeSpan.FromMilliseconds(320))

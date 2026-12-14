@@ -15,6 +15,7 @@ namespace Pisces
     {
         readonly DispatcherTimer vocabSearchDelay=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(115)};
         CancellationTokenSource historySearch;
+        int displayedHistoryRevision=-1,openHistoryRevision=-1;
         string completedQuery;
         List<RecentChoice> filteredHistory;
         void AppendHistoryPage()
@@ -37,17 +38,39 @@ namespace Pisces
             var clear=Part<Button>(name+"Clear");
             var hint=Part<TextBlock>(name+"Placeholder");
             clear.Click+=delegate {box.Clear();box.Focus();};
-            if(name=="RecentSearch")box.KeyDown+=delegate(object sender,KeyEventArgs e){
-                if(e.Key!=Key.Enter || Keyboard.Modifiers!=ModifierKeys.None || composing)return;
-                e.Handled=true;
-                if(historySearch==null && recentRows.Count>0 && (completedQuery!=null || recentAllIds.Length>0))
-                    OpenRecentDetail(recentRows[0]);
-            };
+            if(name=="RecentSearch"){
+                box.LostKeyboardFocus+=delegate {openHistoryRevision=-1;};
+                box.KeyDown+=delegate(object sender,KeyEventArgs e){
+                    if(e.Key!=Key.Enter || Keyboard.Modifiers!=ModifierKeys.None || composing)return;
+                    e.Handled=true;
+                    if(!e.IsRepeat)OpenFirstHistoryResult();
+                };
+            }
             box.TextChanged+=delegate {
                 clear.Visibility=box.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
                 hint.Visibility=box.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
                 change();
             };
+        }
+
+        // The previous list stays painted while the next query is pending.
+        // Enter belongs to the query that was on screen when it was pressed.
+        void OpenFirstHistoryResult()
+        {
+            openHistoryRevision=recentListRevision;
+            TryOpenHistoryResult();
+        }
+        void TryOpenHistoryResult()
+        {
+            if(openHistoryRevision!=recentListRevision || displayedHistoryRevision!=recentListRevision)return;
+            openHistoryRevision=-1;
+            if(RecentOpen && recentChoice==null && recentRows.Count>0 && Part<TextBox>("RecentSearch").IsKeyboardFocusWithin)
+                OpenRecentDetail(recentRows[0]);
+        }
+        void PublishHistoryRows(int revision)
+        {
+            displayedHistoryRevision=revision;
+            TryOpenHistoryResult();
         }
 
         bool HandleSearchKey(KeyEventArgs e)
@@ -99,7 +122,7 @@ namespace Pisces
             string[] candidates=completedQuery!=null && MatchesSearch(query,completedQuery)
                 ? filteredHistory.Select(r=>r.Id).ToArray():null;
             InvalidateHistoryFilter();
-            if(query.Length==0){InvalidateHistoryFilter();count.Text="";RefreshRecentList();return;}
+            if(query.Length==0){count.Text="";RefreshRecentList();return;}
             var operation=historySearch=new CancellationTokenSource();
             var token=operation.Token;
             try {
@@ -121,6 +144,7 @@ namespace Pisces
                         list.ItemsSource=recentRows=new ObservableCollection<RecentChoice>(results.Take(RecentBatchSize));
                         list.ScrollIntoView(results[0]);
                         published=true;
+                        PublishHistoryRows(revision);
                     }else if(published && recentRows.Count<RecentBatchSize){
                         AppendHistoryPage();
                     }

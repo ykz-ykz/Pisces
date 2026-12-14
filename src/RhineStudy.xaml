@@ -1,0 +1,192 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Grid.RowSpan="2" Panel.ZIndex="-2" IsHitTestVisible="False" ClipToBounds="True" Background="#0D0E11">
+  <Grid.Resources>
+    <ControlTemplate x:Key="FlatSurface" TargetType="ContentControl">
+      <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Margin="{TemplateBinding Padding}"/>
+    </ControlTemplate>
+    <ControlTemplate x:Key="NightButton" TargetType="Button">
+      <Grid>
+        <Border Background="{TemplateBinding Background}" BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}"/>
+        <Border x:Name="Highlight" RenderTransformOrigin=".5,.5" IsHitTestVisible="False" Opacity="0">
+          <Border Background="{TemplateBinding Foreground}" Opacity=".095"/>
+        </Border>
+        <Border x:Name="Transit" Background="#25FFC582" IsHitTestVisible="False" Opacity="0"/>
+        <Border x:Name="Feedback" Background="#3AFFAA58" Opacity="0"/>
+        <Border x:Name="Focus" BorderBrush="#FFFFB670" BorderThickness="1.5" Opacity="0"/>
+        <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
+      </Grid>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter TargetName="Highlight" Property="Opacity" Value="1"/>
+        </Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter TargetName="Feedback" Property="Opacity" Value="1"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+        <MultiDataTrigger>
+          <MultiDataTrigger.Conditions>
+            <Condition Binding="{Binding IsKeyboardFocused,RelativeSource={RelativeSource Self}}" Value="True"/>
+            <Condition Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=Window}}" Value="True"/>
+          </MultiDataTrigger.Conditions>
+          <Setter TargetName="Focus" Property="Opacity" Value="1"/>
+        </MultiDataTrigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate>
+    <ControlTemplate x:Key="NightInput" TargetType="TextBox">
+      <Grid>
+        <Border x:Name="Frame" Background="#DD111215" BorderBrush="#63625E" BorderThickness="1"/>
+        <ScrollViewer x:Name="PART_ContentHost" Focusable="False" VerticalAlignment="Center"/>
+      </Grid>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#FFC287"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate>
+    <DataTemplate x:Key="Refresh">
+      <Path Data="M2,8 A6,6 0 1 1 3.5,12 M2,3 V8 H7" Width="16" Height="16" Stroke="#FFC586" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+    </DataTemplate>
+    <LinearGradientBrush x:Key="TightWordMask" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset=".24" Color="White"/><GradientStop Offset=".37" Color="Transparent"/>
+      <GradientStop Offset=".73" Color="Transparent"/><GradientStop Offset=".79" Color="White"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="LongWordMask" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset=".17" Color="White"/><GradientStop Offset=".34" Color="Transparent"/>
+      <GradientStop Offset=".66" Color="Transparent"/><GradientStop Offset=".83" Color="White"/>
+    </LinearGradientBrush>
+    <DrawingBrush x:Key="ProgressScale" Viewport="0,0,4,5" ViewportUnits="Absolute" TileMode="Tile" ViewboxUnits="Absolute" Viewbox="0,0,4,5">
+      <DrawingBrush.Drawing><GeometryDrawing Brush="White" Geometry="M0,0 H2 V5 H0 Z"/></DrawingBrush.Drawing>
+    </DrawingBrush>
+    <LinearGradientBrush x:Key="FibreMask" StartPoint="0,0" EndPoint="1,0">
+      <GradientStop Offset=".016" Color="Transparent"/><GradientStop Offset=".28" Color="White"/>
+      <GradientStop Offset=".79" Color="White"/><GradientStop Offset=".988" Color="Transparent"/>
+    </LinearGradientBrush>
+    <RadialGradientBrush x:Key="FieldLight">
+      <GradientStop Offset="0" Color="#83FCA867"/><GradientStop Offset=".05" Color="#61FFB974"/>
+      <GradientStop Offset=".19" Color="#33FF9044"/><GradientStop Offset=".55" Color="#0CFFB56C"/>
+      <GradientStop Offset="1" Color="#00FFC080"/>
+    </RadialGradientBrush>
+    <RadialGradientBrush x:Key="Contact">
+      <GradientStop Offset="0" Color="#FFFFF6E5"/><GradientStop Offset=".12" Color="#FFFFD097"/>
+      <GradientStop Offset=".27" Color="#86FF993F"/><GradientStop Offset=".58" Color="#29FF8E37"/>
+      <GradientStop Offset="1" Color="#00FF963C"/>
+    </RadialGradientBrush>
+    <Style x:Key="Corner" TargetType="Path">
+      <Setter Property="Stroke" Value="#BCDFDFDB"/><Setter Property="StrokeThickness" Value="1"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/><Setter Property="Width" Value="17"/><Setter Property="Height" Value="17"/>
+    </Style>
+  </Grid.Resources>
+  <Image Name="Fibres" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality">
+    <Image.OpacityMask>
+      <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Offset="0" Color="Transparent"/><GradientStop Offset=".045" Color="White"/>
+        <GradientStop Offset=".955" Color="White"/><GradientStop Offset="1" Color="Transparent"/>
+      </LinearGradientBrush>
+    </Image.OpacityMask>
+  </Image>
+  <!-- Light blooms sit over the two fibre bundles, outside the reading column. -->
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="19*"/><ColumnDefinition Width="59*"/><ColumnDefinition Width="22*"/>
+    </Grid.ColumnDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="60*"/><RowDefinition Height="40*"/></Grid.RowDefinitions>
+    <Viewbox Name="LumenLeft" Opacity=".22">
+      <Canvas Width="240" Height="240">
+        <Ellipse Width="240" Height="240" Fill="{StaticResource FieldLight}"/>
+        <Ellipse Canvas.Left="106" Canvas.Top="106" Width="28" Height="28" Fill="{StaticResource Contact}"/>
+      </Canvas>
+    </Viewbox>
+    <Viewbox Grid.Column="2" Grid.RowSpan="2" Name="LumenRight" Opacity=".15">
+      <Canvas Width="260" Height="260">
+        <Ellipse Width="260" Height="260" Fill="{StaticResource FieldLight}"/>
+        <Ellipse Canvas.Left="120" Canvas.Top="120" Width="20" Height="20" Fill="{StaticResource Contact}"/>
+      </Canvas>
+    </Viewbox>
+  </Grid>
+  <!-- Vectors overlay the original filaments only in their peripheral bundles.
+       The centre of the field is left clear for the prompt. -->
+  <Viewbox Stretch="Fill" IsHitTestVisible="False">
+    <Canvas Width="520" Height="452" SnapsToDevicePixels="False" UseLayoutRounding="False">
+      <Canvas Name="FlareLeft" Width="164" Height="452" Opacity=".74" OpacityMask="{StaticResource FibreMask}">
+        <Path StrokeThickness=".69" Data="M140.1,33.0 Q53.8,128.2 6.3,153.7 M1.6,189.4 Q69.1,109.9 131.0,90.7 M160.7,99.7 Q48.7,113.4 0.5,108.0 M162.7,158.8 Q47.3,127.3 0.3,93.9 M163.8,65.5 Q66.1,127.7 1.5,139.6 M1.3,173.9 Q50.1,110.1 76.8,97.6">
+          <Path.Stroke>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+              <GradientStop Offset="0" Color="#00FFB66A"/><GradientStop Offset=".25" Color="#41FF9B52"/>
+              <GradientStop Offset=".32" Color="#B0FFEDCF"/><GradientStop Offset=".44" Color="#42FFAB69"/>
+              <GradientStop Offset=".80" Color="#00FFD284"/>
+            </LinearGradientBrush>
+          </Path.Stroke>
+        </Path>
+        <Path Stroke="#3BFFA462" StrokeThickness=".62" Data="M20.3,32.0 Q23.8,125.3 36.5,147.8 M0.4,110.3 Q76.5,158.8 95.0,195.7 M161.6,247.8 Q38.8,125.3 32.3,40.5 M1.2,174.6 Q48.3,124.7 77.9,126.5"/>
+        <Ellipse Width="8" Height="8" Canvas.Left="-4" Canvas.Top="-4" Opacity=".79" Fill="{StaticResource Contact}"/>
+      </Canvas>
+      <Canvas Name="FlareRight" Canvas.Left="356" Width="164" Height="452" Opacity=".74" OpacityMask="{StaticResource FibreMask}">
+        <Path StrokeThickness=".74" Data="M163.9,198.1 Q80.4,209.8 33.9,205.5 M161.3,197.5 Q80.8,218.1 26.4,199.9 M163.3,140.8 Q97.3,230.1 43.2,257.6 M161.7,194.8 Q75.9,208.6 25.1,193.5 M162.4,141.5 Q85.2,220.2 62.1,236.5 M163.7,183.5 Q99.6,232.8 62.8,233.1">
+          <Path.Stroke>
+            <LinearGradientBrush StartPoint="1,0" EndPoint="0,0">
+              <GradientStop Offset="0" Color="#00FFB66A"/><GradientStop Offset=".25" Color="#41FF9B52"/>
+              <GradientStop Offset=".38" Color="#A0FFEDCF"/><GradientStop Offset=".50" Color="#42FFAB69"/>
+              <GradientStop Offset=".9" Color="#00FFD284"/>
+            </LinearGradientBrush>
+          </Path.Stroke>
+        </Path>
+        <Path Stroke="#38FFA462" StrokeThickness=".55" Data="M162.7,279.4 Q68.7,284.7 26.4,278.4 M45.5,408.9 Q111.4,281.5 133.9,256.0 M54.4,408.1 Q89.1,268.2 136.6,243.3 M42.1,409.4 Q102.1,234.2 124.5,197.6"/>
+        <Ellipse Width="8" Height="8" Canvas.Left="-4" Canvas.Top="-4" Opacity=".79" Fill="{StaticResource Contact}"/>
+      </Canvas>
+    </Canvas>
+  </Viewbox>
+  <Border Name="Veil" Background="#101114" Opacity="0"/>
+  <Grid Name="Corners" Margin="4,3,4,5">
+    <Path Data="M0,17 V0 H17" VerticalAlignment="Top" HorizontalAlignment="Left" Style="{StaticResource Corner}"/>
+    <Path Data="M0,0 H17 V17" VerticalAlignment="Top" HorizontalAlignment="Right" Style="{StaticResource Corner}"/>
+    <Path Data="M0,0 V17 H17" VerticalAlignment="Bottom" HorizontalAlignment="Left" Style="{StaticResource Corner}"/>
+    <Path Data="M0,17 H17 V0" VerticalAlignment="Bottom" HorizontalAlignment="Right" Style="{StaticResource Corner}"/>
+  </Grid>
+  <Grid Name="FootMarks" VerticalAlignment="Center" Height="18">
+    <StackPanel HorizontalAlignment="Left" Orientation="Horizontal" VerticalAlignment="Center">
+      <Rectangle Fill="#FF9D56" Width="6" Height="6"/>
+      <TextBlock Name="Phase" Text="RECALL" FontFamily="Bahnschrift, Segoe UI" FontSize="11" FontWeight="SemiBold" Foreground="#CFD0CF" Margin="10,0,0,0"/>
+    </StackPanel>
+    <Path Name="StatusSlashes" Data="M0,6 L5,0 M8,6 L13,0 M16,6 L21,0 M24,6 L29,0 M32,6 L37,0 M40,6 L45,0" Stroke="#E8AA71" StrokeThickness="3" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+  </Grid>
+  <!-- This zero-size layer follows the word, in the card's scrolling coordinate space. -->
+  <Canvas Name="Scope" IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Width="0" Height="0" SnapsToDevicePixels="False" UseLayoutRounding="False">
+    <Grid Name="ScopePlate" Width="300" Height="300" Canvas.Left="-150" Canvas.Top="-150" RenderTransformOrigin=".5,.5">
+      <Grid.RenderTransform><ScaleTransform/></Grid.RenderTransform>
+      <Canvas Name="Guides" RenderTransformOrigin=".5,.5">
+        <Canvas.RenderTransform><ScaleTransform/></Canvas.RenderTransform>
+        <Path Stroke="#BBFE994F" StrokeThickness="1" Data="M-140,150 H-4 M304,150 H440"/>
+        <Canvas Name="Sights" Opacity=".26">
+          <Ellipse Fill="{StaticResource Contact}" Canvas.Left="-31" Canvas.Top="146" Width="54" Height="8"/>
+          <Ellipse Fill="{StaticResource Contact}" Canvas.Left="277" Canvas.Top="146" Width="54" Height="8"/>
+        </Canvas>
+      </Canvas>
+      <Canvas Name="Vernier" RenderTransformOrigin=".5,.5" Opacity=".36">
+        <Path Data="M72,45 A131,131 0 0 1 228,45 M72,255 A131,131 0 0 0 228,255"
+              StrokeThickness="4" Stroke="#AAE4E1DB" StrokeDashArray=".22,1.1"/>
+        <Path Data="M150,15 V24 M150,276 V285" StrokeThickness="1.6" Stroke="#FFC082"/>
+      </Canvas>
+      <!-- Mirrored arcs share a 150,150 origin. Endpoints and markers have the
+           same local coordinates and inherit both calibration and idle turns. -->
+      <Grid Name="Orbit" RenderTransformOrigin=".5,.5">
+        <Canvas Name="Outer" RenderTransformOrigin=".5,.5">
+          <Path Stroke="#63FFFFFF" StrokeThickness="1" Data="M210.0924,36.9827 A128,128 0 0 1 227.0323,252.2253"/>
+          <Ellipse Fill="#C9F7F1E8" Width="4.6" Height="4.6" Canvas.Left="207.7924" Canvas.Top="34.6827"/>
+          <Path Stroke="#8DFFFFFF" StrokeThickness="1" Data="M89.9076,263.0173 A128,128 0 0 1 72.9677,47.7747"/>
+          <Ellipse Fill="#C9F7F1E8" Width="4.6" Height="4.6" Canvas.Left="87.6076" Canvas.Top="260.7173"/>
+        </Canvas>
+      </Grid>
+      <Grid Name="Receiver" RenderTransformOrigin=".5,.5">
+        <Canvas Name="Inner" RenderTransformOrigin=".5,.5">
+          <Path Stroke="#D9FFFFFF" StrokeThickness="1.4" Data="M74.4693,77.0609 A105,105 0 0 1 225.5307,77.0609"/>
+          <Canvas Name="ContactA" Canvas.Left="74.4693" Canvas.Top="77.0609">
+            <Ellipse Fill="#FF9A53" Width="7" Height="7" Canvas.Left="-3.5" Canvas.Top="-3.5"/>
+            <Ellipse Name="PulseA" Fill="{StaticResource Contact}" Opacity=".43" Width="34" Height="34" Canvas.Left="-17" Canvas.Top="-17"/>
+          </Canvas>
+          <Path Stroke="#AAFFFFFF" StrokeThickness="1.4" Data="M225.5307,222.9391 A105,105 0 0 1 74.4693,222.9391"/>
+          <Canvas Name="ContactB" Canvas.Left="225.5307" Canvas.Top="222.9391">
+            <Ellipse Fill="#FF9A53" Width="7" Height="7" Canvas.Left="-3.5" Canvas.Top="-3.5"/>
+            <Ellipse Name="PulseB" Fill="{StaticResource Contact}" Opacity=".43" Width="34" Height="34" Canvas.Left="-17" Canvas.Top="-17"/>
+          </Canvas>
+        </Canvas>
+      </Grid>
+    </Grid>
+  </Canvas>
+</Grid>

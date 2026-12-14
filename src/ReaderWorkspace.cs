@@ -51,17 +51,17 @@ namespace Pisces
             SizeChanged+=delegate {FitWorkspace(ActualWidth);};
             Part<Grid>("NavHost").SizeChanged+=delegate {PlaceNavMark(false);};
             FitWorkspace(Width);UpdateWorkspace();
-            foreach(var name in new[]{"HomeScroll","Scroll","UsageOverview"})
+            foreach(var name in new[]{"HomeScroll","Scroll","UsageOverview","RecentDetailScroll"})
             {
                 var scroll=new ReaderScroll(Part<ScrollViewer>(name));
                 if(name=="Scroll")readerScroll=scroll;
             }
             foreach(var name in new[]{"UsageRows","RecentRecords","ModelChoices"})
                 WireListScroll(Part<ListBox>(name));
-            foreach(var name in new[]{"EmptySelectionPicker","AutoMorphPicker","ProfilePicker","ThinkingPicker","FirstLanguagePicker","SecondLanguagePicker",
+            foreach(var name in new[]{"EmptySelectionPicker","AutoMorphPicker","ExampleCountPicker","ProfilePicker","ThinkingPicker","FirstLanguagePicker","SecondLanguagePicker",
                 "SpeechSource","SpeechRegion","EnglishSpeechVoice","WordSpeechPicker","SpeechKeyProfiles","UsageMonth","GlassPicker","CapturePicker"})
                 WirePicker(Part<ComboBox>(name));
-            foreach(var name in new[]{"MergeShortcuts","ExpandWords","ShowTokenUsage","DesktopMotion","DesktopGlass","AutoStart"})
+            foreach(var name in SettingSwitches)
                 WireSwitch(Part<CheckBox>(name));
             WireDisclosures();
         }
@@ -76,37 +76,49 @@ namespace Pisces
             page.BeginAnimation(OpacityProperty,Transition(.72,1,200));
         }
 
+        static readonly string[] SettingSwitches={"MergeShortcuts","ExpandWords","ShowTokenUsage","DesktopMotion","DesktopGlass","AutoStart","RhineTheme"};
+
+        void RefreshRhineControls()
+        {
+            view.Resources["RhineControlsMotion"]=WorkspaceMotion;
+            // Replacing a style on a visible switch does not raise Loaded or Checked.
+            foreach(string name in SettingSwitches)PositionSwitch(Part<CheckBox>(name),false);
+            PositionSwitch(Part<CheckBox>("WordbookShuffleCheck"),false);
+        }
+
         static void WireSwitch(CheckBox toggle)
         {
-            Action<bool> position=animate=>{
-                // Switches in a collapsed settings section have no template parts until
-                // they are first measured. Build them now so the state is never skipped.
-                toggle.ApplyTemplate();
-                var knob=toggle.Template==null?null:toggle.Template.FindName("Knob",toggle) as System.Windows.Shapes.Shape;
-                if(knob==null)return;
-                bool on=toggle.IsChecked==true;
-                animate=animate && toggle.IsVisible && WorkspaceMotion;
-                var move=(TranslateTransform)knob.RenderTransform;
-                if(move.IsFrozen){move=move.Clone();knob.RenderTransform=move;}
-                double start=move.X, end=on?16:0;
-                move.X=end;
-                move.BeginAnimation(TranslateTransform.XProperty,animate?Transition(start,end):null);
-                // The track fills and the knob whitens over the same 170 ms as the slide,
-                // instead of switching colour before the knob has moved.
-                var fill=toggle.Template.FindName("Fill",toggle) as UIElement;
-                if(fill!=null)Fade(fill,on?1:0,animate);
-                var ink=knob.Fill as SolidColorBrush;
-                if(ink==null || ink.IsFrozen){ink=new SolidColorBrush(ink==null?SwitchKnobOff:ink.Color);knob.Fill=ink;}
-                var color=on?Colors.White:SwitchKnobOff;
-                Color from=ink.Color;
-                ink.Color=color;
-                ink.BeginAnimation(SolidColorBrush.ColorProperty,animate && from!=color?new ColorAnimation(from,color,TimeSpan.FromMilliseconds(170)) {
-                    EasingFunction=new CubicEase {EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop}:null);
-            };
-            toggle.Loaded+=delegate {position(false);};
-            toggle.IsVisibleChanged+=delegate {if(toggle.IsVisible)position(false);};
-            toggle.Checked+=delegate {position(true);};
-            toggle.Unchecked+=delegate {position(true);};
+            toggle.Loaded+=delegate {PositionSwitch(toggle,false);};
+            toggle.IsVisibleChanged+=delegate {if(toggle.IsVisible)PositionSwitch(toggle,false);};
+            toggle.Checked+=delegate {PositionSwitch(toggle,true);};
+            toggle.Unchecked+=delegate {PositionSwitch(toggle,true);};
+        }
+
+        static void PositionSwitch(CheckBox toggle,bool animate)
+        {
+            // Build the parts even when the settings section is currently collapsed.
+            toggle.ApplyTemplate();
+            var knob=toggle.Template==null?null:toggle.Template.FindName("Knob",toggle) as System.Windows.Shapes.Shape;
+            if(knob==null)return;
+            bool on=toggle.IsChecked==true;
+            bool square=knob is System.Windows.Shapes.Rectangle;
+            animate=animate && toggle.IsVisible && WorkspaceMotion;
+            var move=(TranslateTransform)knob.RenderTransform;
+            if(move.IsFrozen){move=move.Clone();knob.RenderTransform=move;}
+            var track=toggle.Template.FindName("Track",toggle) as Border;
+            double travel=track.Width-track.BorderThickness.Left-track.BorderThickness.Right-knob.Margin.Left-knob.Margin.Right-knob.Width;
+            double start=move.X, end=on?travel:0;
+            move.X=end;
+            move.BeginAnimation(TranslateTransform.XProperty,animate?Transition(start,end):null);
+            var fill=toggle.Template.FindName("Fill",toggle) as UIElement;
+            if(fill!=null)Fade(fill,on?1:0,animate);
+            var ink=knob.Fill as SolidColorBrush;
+            if(ink==null || ink.IsFrozen){ink=new SolidColorBrush(ink==null?SwitchKnobOff:ink.Color);knob.Fill=ink;}
+            var color=square?(on?Color.FromRgb(191,229,38):Color.FromRgb(96,99,93)):(on?Colors.White:SwitchKnobOff);
+            Color from=ink.Color;
+            ink.Color=color;
+            ink.BeginAnimation(SolidColorBrush.ColorProperty,animate && from!=color?new ColorAnimation(from,color,TimeSpan.FromMilliseconds(170)) {
+                EasingFunction=new CubicEase {EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop}:null);
         }
 
         static readonly Color SwitchKnobOff=Color.FromRgb(121,149,138);
@@ -119,7 +131,7 @@ namespace Pisces
 
         // A disclosure arrow turns over with the same timing as the picker chevrons, and the
         // content it reveals slides down a few pixels while fading in.
-        static void Disclose(FrameworkElement arrow,FrameworkElement content,bool open,bool animate)
+        void Disclose(FrameworkElement arrow,FrameworkElement content,bool open,bool animate)
         {
             animate=animate && WorkspaceMotion;
             if(arrow!=null)
@@ -131,6 +143,11 @@ namespace Pisces
                 turn.BeginAnimation(RotateTransform.AngleProperty,animate && start!=end?Transition(start,end):null);
             }
             if(content==null || !open || !animate)return;
+            if(RhineActive){
+                var fields=content as Panel;
+                if(fields!=null)RevealRhineGroup(fields,15);else ExposeRhinePlate(content,10,true);
+                return;
+            }
             var slide=new TranslateTransform();
             content.RenderTransform=slide;
             slide.BeginAnimation(TranslateTransform.YProperty,Transition(-4,0));
@@ -163,7 +180,8 @@ namespace Pisces
             locations.Collapsed+=delegate {expander(true);};
         }
 
-        static void WirePicker(ComboBox picker)
+        ComboBox activePicker;
+        void WirePicker(ComboBox picker)
         {
             ReaderScroll scroll=null;
             ScrollViewer attached=null;
@@ -177,14 +195,21 @@ namespace Pisces
                 turn.BeginAnimation(RotateTransform.AngleProperty,WorkspaceMotion?Transition(start,end):null);
             };
             picker.DropDownOpened+=delegate {
+                activePicker=picker;
                 var viewer=picker.Template.FindName("PickerScroll",picker) as ScrollViewer;
                 if(viewer!=null && viewer!=attached){attached=viewer;scroll=new ReaderScroll(viewer);}
                 rotate();
                 var popup=picker.Template.FindName("PART_Popup",picker) as Popup;
-                if(popup!=null && popup.Child!=null && WorkspaceMotion)
+                if(popup!=null && popup.Child!=null && WorkspaceMotion){
                     popup.Child.BeginAnimation(OpacityProperty,Transition(.65,1));
+                    var slide=popup.Child.RenderTransform as TranslateTransform;
+                    if(slide!=null){
+                        if(slide.IsFrozen){slide=slide.Clone();popup.Child.RenderTransform=slide;}
+                        slide.BeginAnimation(TranslateTransform.YProperty,Transition(-5,0,180));
+                    }
+                }
             };
-            picker.DropDownClosed+=delegate {rotate();};
+            picker.DropDownClosed+=delegate {if(activePicker==picker)activePicker=null;rotate();};
             picker.PreviewMouseWheel+=delegate(object sender,MouseWheelEventArgs e) {
                 if(picker.IsDropDownOpen && scroll!=null)scroll.ScrollWheel(e);
                 // Closed pickers keep their selection. A scrollable owner gets first use of the wheel.
@@ -206,14 +231,32 @@ namespace Pisces
                 button.Padding=compact ? new Thickness() : new Thickness(12,0,12,0);
             }
             Part<Grid>("Workspace").Margin=width<530 ? new Thickness(12,12,10,10) : new Thickness(26,20,22,14);
+            // Fit the six tabs as one uninterrupted row even at the minimum width.
+            bool tight=width<470;
+            foreach(var name in SettingsSections){
+                var tab=Part<RadioButton>("Tab"+name);
+                tab.Padding=tight?new Thickness(6,6,6,6):new Thickness(10,7,10,7);
+                tab.FontSize=tight?13:14;
+            }
+            var heading=Part<TextBlock>("SettingsHeading");
+            heading.FontSize=tight?23:29;
+            heading.Margin=new Thickness(0,0,0,tight?6:10);
+            Part<TextBlock>("BooksTitle").FontSize=width<530?21:29;
+            Part<TextBlock>("BooksTitle").Text=width<480?"词书与计划":"词书与学习计划";
+            Part<TextBlock>("RecentHeading").FontSize=width<530?22:29;
+            Part<Button>("RecentContinue").Padding=tight?new Thickness(9,5,9,5):new Thickness(12,6,12,6);
+            Part<Button>("BackFromRecent").Padding=tight?new Thickness(7,5,7,5):new Thickness(12,6,12,6);
+            Part<TextBlock>("RecentDetailTitle").Visibility=width<570?Visibility.Collapsed:Visibility.Visible;
             if(layoutChanged)UpdateStudyBadge();
+            Part<Grid>("RhineSwatch").Visibility=width<575?Visibility.Collapsed:Visibility.Visible;
+            if(RhineActive)FitRhineShell(width);
         }
 
         void FitStudySidebar(double width, bool animate)
         {
             var sidebar = Part<Border>("Sidebar");
             bool focused = StudyFocusLayout;
-            double target = focused ? 0 : width < 715 ? 66 : 164;
+            double target = focused ? 0 : RhineActive ? RhineRailWidth(width) : width < 715 ? 66 : 164;
             if ((double)sidebar.GetAnimationBaseValue(WidthProperty) != target)
             {
                 double from = sidebar.Width;
@@ -262,7 +305,7 @@ namespace Pisces
                     currentPage.RenderTransform=Transform.Identity;
                 }
                 currentPage=page;
-                if(animate){
+                if(animate && !RhineActive){
                     var shift=new TranslateTransform();
                     page.RenderTransform=shift;
                     if(direction==0)shift.BeginAnimation(TranslateTransform.XProperty,Transition(destination=="Home"?-12:12,0,230));
@@ -271,6 +314,12 @@ namespace Pisces
                 }
             }
             navCurrent=active;
+            if(RhineActive){
+                LayoutRhineRail(animate);
+                UpdateRhineHeader();
+                if(animate)RhineScan(direction);
+                else if(!rhinePresented)StartRhineOptics();
+            }
             PlaceNavMark(animate);
         }
 
@@ -280,7 +329,7 @@ namespace Pisces
         // instead of each button switching its own background.
         void PlaceNavMark(bool animate)
         {
-            if(view==null || navCurrent==null)return;
+            if(RhineActive || view==null || navCurrent==null)return;
             var host=Part<Grid>("NavHost");
             var mark=Part<Border>("NavMark");
             var button=Part<Button>(navCurrent);
@@ -315,6 +364,7 @@ namespace Pisces
             PlaceSectionMark(animate);
             if(!animate)return;
             var panel=Part<StackPanel>("Section"+section);
+            if(RhineActive){RevealRhineGroup(panel,30);return;}
             var offset=new TranslateTransform();
             panel.RenderTransform=offset;
             offset.BeginAnimation(TranslateTransform.XProperty,Transition(Math.Sign(direction)*PeerShift,0));
@@ -324,12 +374,17 @@ namespace Pisces
         // Horizontal travel: switching between siblings moves a little, going a level deeper
         // (or coming back) moves further. Top-level pages rise vertically instead.
         const double PeerShift=10,DepthShift=12;
-        static bool WorkspaceMotion {get {return !reduceDesktopMotion && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;}}
+        internal static bool WorkspaceMotion {get {return !reduceDesktopMotion && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;}}
 
         void ApplyDesktopAppearance()
         {
             reduceDesktopMotion=preferences.ReduceDesktopMotion;
-            view.Resources["AppBackdrop"]=preferences.SolidDesktopBackground ? view.Resources["SolidDesktop"] : frostedDesktop;
+            if(rhineScope!=null)rhineScope.RefreshFlow();
+            if(rhinePlan!=null)rhinePlan.RefreshFlow();
+            RefreshRailFlow();
+            if(!WorkspaceMotion)StopRhineSections();
+            view.Resources["RhineControlsMotion"]=WorkspaceMotion;
+            view.Resources["AppBackdrop"]=RhineActive ? (preferences.SolidDesktopBackground?RhineArt.Ink("#EEECE7"):rhineDesktop) : preferences.SolidDesktopBackground ? view.Resources["SolidDesktop"] : frostedDesktop;
         }
 
         static DoubleAnimation Transition(double start,double end,int duration=170)

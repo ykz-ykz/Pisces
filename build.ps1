@@ -30,6 +30,15 @@ $arguments += '/resource:' + (Join-Path $PSScriptRoot 'src\practice_worker.py') 
 $mirrorKey = Join-Path $PSScriptRoot 'deploy\update-mirror\public-key.xml'
 $arguments += '/resource:' + $mirrorKey + ',Pisces.MirrorKey'
 $sources = (Get-ChildItem (Join-Path $PSScriptRoot 'src\*.cs')).FullName
+# Embed only runtime artwork. Do not ship unused render exports or local drafts.
+$rhineAssets = @(
+    'Controls.xaml', 'Shell.xaml', 'Study.xaml', 'Workbench.xaml',
+    'Matrix.png', 'Paper.png', 'Study.png', 'Tile.png', 'Trns.png',
+    'Slides.png', 'SlideMiddle.png', 'SlideNear.png', 'SlideFront.png', 'SlideTip.png'
+)
+foreach ($asset in $rhineAssets) {
+    $arguments += '/resource:' + (Join-Path $PSScriptRoot "src\Rhine$asset") + ",Pisces.Rhine$asset"
+}
 $view = Join-Path $PSScriptRoot 'src\Reader.xaml'
 $icon = Join-Path $PSScriptRoot 'src\lens.ico'
 $arguments += '/resource:' + $icon + ',Pisces.S1.ico'
