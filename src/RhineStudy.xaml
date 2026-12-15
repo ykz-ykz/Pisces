@@ -63,6 +63,13 @@
       <GradientStop Offset=".19" Color="#33FF9044"/><GradientStop Offset=".55" Color="#0CFFB56C"/>
       <GradientStop Offset="1" Color="#00FFC080"/>
     </RadialGradientBrush>
+    <LinearGradientBrush x:Key="Arrival" StartPoint="0,.48" EndPoint="1,.52">
+      <GradientStop Offset=".02" Color="#00FF9D55"/>
+      <GradientStop Offset=".32" Color="#40F5A05B"/>
+      <GradientStop Offset=".53" Color="#D8FFD8A1"/>
+      <GradientStop Offset=".64" Color="#80FFAA57"/>
+      <GradientStop Offset=".98" Color="#00FFA558"/>
+    </LinearGradientBrush>
     <RadialGradientBrush x:Key="Contact">
       <GradientStop Offset="0" Color="#FFFFF6E5"/><GradientStop Offset=".12" Color="#FFFFD097"/>
       <GradientStop Offset=".27" Color="#86FF993F"/><GradientStop Offset=".58" Color="#29FF8E37"/>
@@ -132,7 +139,7 @@
       </Canvas>
     </Canvas>
   </Viewbox>
-  <Border Name="Veil" Background="#101114" Opacity="0"/>
+  <Border Name="Veil" Background="#101114" Opacity=".64"/>
   <Grid Name="Corners" Margin="4,3,4,5">
     <Path Data="M0,17 V0 H17" VerticalAlignment="Top" HorizontalAlignment="Left" Style="{StaticResource Corner}"/>
     <Path Data="M0,0 H17 V17" VerticalAlignment="Top" HorizontalAlignment="Right" Style="{StaticResource Corner}"/>

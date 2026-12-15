@@ -1,4 +1,4 @@
-﻿param([switch]$NativeEdges,[switch]$WorkspaceFlow,[switch]$RhineTheme,[switch]$RhineFlow,[string]$ProductPath=(Join-Path (Split-Path -Parent $PSScriptRoot) "Pisces.exe"),[string]$Images)
+﻿param([switch]$QuizLayout,[switch]$UiAudio,[switch]$NativeEdges,[switch]$WorkspaceFlow,[switch]$RhineTheme,[switch]$RhineFlow,[ValidateSet('play','background','recent','handoff','skip','key','minimize','tray','classic','reduced','settings')][string]$LaunchCase,[string]$ProductPath=(Join-Path (Split-Path -Parent $PSScriptRoot) "Pisces.exe"),[string]$Images)
 # Run under Windows PowerShell STA. Never use the live vocabulary for simulated answers.
 $ErrorActionPreference='Stop'
 if($NativeEdges){
@@ -142,6 +142,44 @@ function Check-Visible($name,$parent){
     throw "$name clipped in $parent at $p"
  }
 }
+function Test-QuizLayout {
+ $w.Width=852;$w.Height=630
+ Push OpenStudy
+ Wait-Render 450
+ Push StartStudyQuiz
+ Wait-Render 550
+ $scroll=Part StudyCardScroll
+ $options=Part StudyQuizOptions
+ $word=Part StudyHeroWord
+ if($options.Children.Count -ne 4){throw 'expected four quiz choices'}
+ $options.Children[(Read-Field quizCorrectIndex)].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+ Wait-Render 650
+ if((Part PracticeNext).IsVisible){Push PracticeNext}else{Push StudyRateGood}
+ Wait-Render 520
+ $word.Text='incentive'
+ (Part StudyContextText).Text='The company offered a cash bonus as an incentive to boost productivity.'
+ $long=$options.Children[3].Content.Children[1]
+ $long.Text='自然状态的，未加工的；生的；未经分析的，原始的；生疏无知的，未经训练的'
+ foreach($size in @(@(852,630),@(675,552),@(1024,768))){
+   $w.Width=$size[0];$w.Height=$size[1]
+   Wait-Render 350
+   Picture "quiz-$($size[0])"
+   $top=$word.TranslatePoint([Windows.Point]::new(0,0),$scroll).Y
+   $bottom=$scroll.ActualHeight-$options.TranslatePoint([Windows.Point]::new(0,$options.ActualHeight),$scroll).Y
+   "quiz $size top=$top bottom=$bottom scroll=$($scroll.ScrollableHeight)"
+   Check-Visible StudyQuizOptions StudyCardScroll
+   Check-Visible StudyHeroWord StudyCardScroll
+   if($top -gt $bottom+12 -or $scroll.ScrollableHeight -gt 1){throw 'quiz space distribution'}
+ }
+ $long.Text='需要换行且必须可以完整滚动阅读的释义。'*38
+ Wait-Render
+ if($options.Children[0].ActualHeight -ge $options.Children[3].ActualHeight){throw 'long choice stretched unrelated row'}
+ $scroll.ScrollToEnd()
+ Wait-Render
+ $end=$long.TranslatePoint([Windows.Point]::new(0,$long.ActualHeight),$scroll).Y
+ if($scroll.ScrollableHeight -le 0 -or $end -gt $scroll.ActualHeight+1){throw 'last line unreachable'}
+ 'PASS quiz layout and long choice scrolling'
+}
 function Enter-Query($query){
  $search=Part RecentSearch
  [void]$search.Focus()
@@ -250,17 +288,71 @@ function Check-Specimen($scope,[bool]$expected){
 }
 function Read-MotionField($item,$key){$item.GetType().GetField($key,$f).GetValue($item)}
 function Test-RailMotion([bool]$on){
- $running=0
- foreach($entry in (Read-Field rhineTabs)){
-   $fibres=Read-MotionField $entry Fibres
-   if($fibres.GetType().GetProperty('Running',$f).GetValue($fibres,$null)){$running++}
- }
- if($running -ne [int]$on){throw "unexpected plaque clocks $running"}
+ $fibres=Read-Field railFibres
+ if($fibres.GetType().GetProperty('Running',$f).GetValue($fibres,$null) -ne $on){throw 'unexpected plaque clock'}
  $film=Read-Field railGlass
  if($film.Count -ne 5){throw 'glass depth'}
  foreach($sheet in $film){
    if((Read-MotionField $sheet Animated) -ne $on){throw 'glass clock'}
  }
+}
+function Assert-PracticeEdges($list){
+ $right=$null
+ foreach($item in $list.Items){
+   $x=$item.TranslatePoint([Windows.Point]::new(0,0),$list).X
+   if($null -ne $right -and [Math]::Abs($x-$right) -gt .01){throw "gap or overlap in $($list.Name) at $x, expected $right"}
+   $right=$x+$item.ActualWidth
+ }
+}
+function Assert-PracticeInk($list){
+ # Read a scanline above all lettering. A single white pixel in the travelling plate is a failure.
+ $dpi=[Windows.Media.VisualTreeHelper]::GetDpi($list).DpiScaleX
+ $width=[int]($list.ActualWidth*$dpi)
+ $box=Part PracticeSettingsBox
+ $offset=$list.TranslatePoint([Windows.Point]::new(0,0),$box)
+ $left=[int]($offset.X*$dpi)
+ $y=[int]($offset.Y*$dpi)+4
+ $image=[Windows.Media.Imaging.RenderTargetBitmap]::new($left+$width,$y+1,96*$dpi,96*$dpi,[Windows.Media.PixelFormats]::Pbgra32)
+ $image.Render($box)
+ $pixels=[byte[]]::new($width*4)
+ $image.CopyPixels([Windows.Int32Rect]::new($left,$y,$width,1),$pixels,$pixels.Length,0)
+ $ink=for($x=0;$x -lt $width;$x++){
+   if($pixels[$x*4+3] -gt 245 -and $pixels[$x*4+1] -lt 80){$x}
+ }
+ if([math]::Abs($ink.Count-$width/4) -gt 3 -or $ink[-1]-$ink[0]+1 -ne $ink.Count){throw "practice selection has a seam or changed width ($($ink.Count) pixels across $width)"}
+}
+function Test-PracticeSwitch([bool]$motion){
+ $mode=Part PracticeMode
+ $frame=Part PracticeCustomFrame
+ $box=Part PracticeSettingsBox
+ $cue=Part PracticeCueSlot
+ $zero=[Windows.Point]::new(0,0)
+ $mode.SelectedIndex=2
+ Wait-Render 350
+ $top=$mode.TranslatePoint($zero,$box).Y
+ $bottom=$box.ActualHeight-$cue.TranslatePoint($zero,$box).Y
+ $start=$box.ActualHeight
+ $mode.SelectedIndex=3
+ Wait-Render 80
+ if($motion){
+   if($frame.Opacity -le 0 -or $frame.Opacity -ge 1 -or $box.ActualHeight -le $start){throw 'custom rows did not open progressively'}
+   if((Part PracticeQuizSlot).OpacityMask -or (Part PracticeSpellSlot).OpacityMask){throw 'independent row scan during selection'}
+   if([Math]::Abs($box.ActualHeight-$cue.TranslatePoint($zero,$box).Y-$bottom) -gt 1){throw 'cue detached from panel edge'}
+   Assert-PracticeInk $mode
+ }
+ foreach($name in 'PracticeMode','PracticeGroup','PracticeQuiz','PracticeSpell','PracticeCue'){Assert-PracticeEdges (Part $name)}
+ $height=$box.ActualHeight
+ $mode.SelectedIndex=2
+ $box.UpdateLayout()
+ if($motion -and [Math]::Abs($box.ActualHeight-$height) -gt 2){throw 'mid-flight reversal jumped'}
+ Wait-Render 65
+ if($motion){Assert-PracticeInk $mode}
+ foreach($index in 0,3,2,0,1){$mode.SelectedIndex=$index;Wait-Render 42}
+ Wait-Render 360
+ if($frame.IsVisible -or $frame.HasAnimatedProperties -or !$cue.IsVisible -or
+    [Math]::Abs($box.ActualHeight-$start) -gt 1 -or $mode.TranslatePoint($zero,$box).Y -ne $top){throw 'stale mode or geometry after interrupts'}
+ Assert-PracticeInk $mode
+ 'PASS continuous practice plate, shared row motion and rapid reversal'
 }
 function Test-RhineSections([bool]$motion){
  $position=(Part StudyOverview).TranslatePoint([Windows.Point]::new(0,0),$w.Content)
@@ -282,9 +374,10 @@ function Test-RhineSections([bool]$motion){
  Push PracticeToggle
  Wait-Render 95
  if($motion -and ((Read-Field sectionScans).Count -lt 2)){throw 'practice plate not exposed'}
+ Wait-Render 440
+ Test-PracticeSwitch $motion
  (Part PracticeMode).SelectedIndex=3
- Wait-Render 94
- if($motion -and (!(Part PracticeQuizSlot).OpacityMask -or !(Part PracticeSpellSlot).OpacityMask)){throw 'no practice row animation'}
+ Wait-Render 60
  (Part PracticeMode).SelectedIndex=1
  Push PracticeDone
  Wait-Render 710
@@ -319,7 +412,254 @@ function Check-Probe($scope){
  $leave.Invoke($tissue,$null)
  Wait-Render 702
  if($weight.GetValue($probe,$null) -gt .06){throw 'probe left a ghost'}
+ # Check the release curve independently of dispatcher load and monitor refresh.
+ $kind=$probe.GetType()
+ $aim=$kind.GetMethod('Aim',$f);$step=$kind.GetMethod('Step',$f)
+ foreach($hz in 30,60,120){
+   $sample=[Activator]::CreateInstance($kind)
+   $aim.Invoke($sample,@([Windows.Point]::new(167,167),167.0))
+   foreach($i in 1..$hz){$step.Invoke($sample,@(1.0/$hz))}
+   $aim.Invoke($sample,@([Windows.Point]::new(225,167),167.0))
+   for($i=1;$i -le $hz;$i++){
+     $step.Invoke($sample,@(1.0/$hz))
+     if($i*10 -eq 3*$hz -and (Read-MotionField $sample dx) -lt .35){throw 'fibre tension snapped back on stop'}
+   }
+   if([Math]::Abs((Read-MotionField $sample dx)) -gt .05){throw 'fibre tension did not settle'}
+   $kind.GetMethod('Leave',$f).Invoke($sample,$null)
+   $last=1.0
+   for($i=1;$i -le $hz;$i++){
+     $step.Invoke($sample,@(1.0/$hz))
+     $now=$weight.GetValue($sample,$null)
+     if($now -gt $last -or $last-$now -gt .12){throw "abrupt release at $hz Hz frame $i"}
+     if($i*10 -eq $hz -and ($now -lt .72 -or $now -gt .86)){throw "wrong return speed $now"}
+     $last=$now
+   }
+   if($last -gt .005){throw 'probe did not fade'}
+ }
  'PASS pointer response, follow and fade'
+}
+function Test-UiAudio {
+ # Capture the same cues as Program.Main, without sending samples to speakers.
+ $sound=$app.GetType('Pisces.UiSound',$true)
+ $device=$app.GetType('Pisces.UiAudioPlayer',$true)
+ $samples=$device.GetMethod('Load',$s)
+ $ids=@($app.GetManifestResourceNames()|Where-Object {$_ -like 'Pisces.UIAudio.*.wav'}|ForEach-Object {($_ -split '\.')[2]})
+ if($ids.Count -lt 36){throw 'UI audio pack incomplete'}
+ foreach($id in $ids){
+   $pcm=$samples.Invoke($null,@($id))
+   if(!$pcm -or $pcm.Length%2 -or $pcm.Length -lt 4800 -or $pcm[0] -ne 0 -or $pcm[-1] -ne 0 -or [Array]::IndexOf($pcm,[int16]32767) -ge 0){throw "invalid $id"}
+ }
+ $script:cues=[Collections.Generic.List[string]]::new()
+ $script:volumes=[Collections.Generic.List[double]]::new()
+ $tap=[Action[string,double]]{param($cue,$volume)
+   $script:cues.Add($cue)
+   $script:volumes.Add($volume)
+ }
+ $sound.GetMethod('Start',$s).Invoke($null,@($tap))
+ function Expect([string]$what){
+   $actual=$script:cues -join ' '
+   if($actual -notmatch ('^'+$what+'$')){throw "expected <$what>, heard <$actual>"}
+   foreach($id in $script:cues){if($id -notin $ids){throw "missing sample $id"}}
+   $script:cues.Clear()
+ }
+ function Touch($target){
+   $args=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,'Left')
+   $args.RoutedEvent=[Windows.UIElement]::PreviewMouseUpEvent
+   $target.RaiseEvent($args)
+ }
+ $w.WindowStartupLocation='Manual';$w.Left=-3500;$w.Top=25
+ $w.Width=906;$w.Height=670;$w.ShowInTaskbar=$false;$w.ShowActivated=$false
+ $pref=Read-Field preferences
+ $pref.RhineTheme=$true;$pref.UiSounds=$true;$pref.UiSoundVolume=40
+ $t.GetMethod('RequestOpen',$f).Invoke($w,@($false)); Wait-Render 545
+ if(Read-Field boot){
+   Expect 'boot'
+   $t.GetMethod('CloseBoot',$f).Invoke($w,$null)
+ }else{Expect ''}
+ Wait-Render 100
+ (Part HomeSource).Text='No clicks on typing.'
+ Wait-Render 180
+ Expect ''
+ Push HomeClear
+ Wait-Render 130
+ Expect 'clear'
+ if($script:volumes[-1] -ne .4){throw 'default level'}
+ $at=$app.GetType('Pisces.AboutWindow')
+ $about=$at.GetConstructors($f)[0].Invoke(@($w,$w.Content.Resources))
+ $about.WindowStartupLocation='Manual';$about.Left=-3200;$about.Top=40;$about.ShowActivated=$false
+ $about.Show();Wait-Render 410;Expect ''
+ $license=$at.GetField('terms',$f).GetValue($about)
+ Touch $license
+ $at.GetMethod('SelectPage',$f).Invoke($about,@($true))
+ Wait-Render 350;Expect 'tab[123]'
+ $at.GetMethod('SelectPage',$f).Invoke($about,@($false));Wait-Render 350;Expect ''
+ $actions=$about.Content.Children[0].Child.Children[0].Children
+ $idx=0
+ foreach($name in 'MinimizeDesktop','MaximizeDesktop','HideDesktop'){
+   if($actions[$idx].ContentTemplate -ne (Part $name).ContentTemplate){throw "different caption $name"}
+   $idx++
+ }
+ $actions[2].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+ Wait-Render 120;Expect 'close'
+ if($about.IsVisible){throw 'about close failed'}
+ foreach($mode in 'escape','theme'){
+   $about=$at.GetConstructors($f)[0].Invoke(@($w,$w.Content.Resources))
+   $about.WindowStartupLocation='Manual';$about.Left=-3200;$about.Top=40;$about.ShowActivated=$false
+   $about.Show();Wait-Render 160;Expect ''
+   if($mode -eq 'theme'){
+     $at.GetMethod('CloseForThemeChange',$f).Invoke($about,$null)
+     Expect ''
+   }else{
+     $e=[Windows.Input.KeyEventArgs]::new([Windows.Input.Keyboard]::PrimaryDevice,[Windows.PresentationSource]::FromVisual($about),0,'Escape')
+     $e.RoutedEvent=[Windows.UIElement]::PreviewKeyDownEvent
+     $about.RaiseEvent($e)
+     Expect 'close'
+   }
+   if($about.IsVisible){throw "about still visible after $mode"}
+ }
+ 'PASS shared caption icons and single close sound on click/Escape, silent theme change'
+ $config=$sound.GetMethod('Configure',$s)
+ $preview=$sound.GetMethod('Preview',$s)
+   $level=$sound.GetMethod('PreviewLevel',$s)
+ $config.Invoke($null,@($false,100));$preview.Invoke($null,$null)
+ $config.Invoke($null,@($true,0));$preview.Invoke($null,$null);Expect ''
+ $config.Invoke($null,@($true,26))
+ $muted=$sound.GetMethod('Quiet',$s)
+ $a=$muted.Invoke($null,$null);$b=$muted.Invoke($null,$null)
+ $preview.Invoke($null,$null)
+ $a.Dispose();$a.Dispose();$preview.Invoke($null,$null);Expect ''
+ $b.Dispose()
+ for($i=0;$i -lt 8;$i++){$preview.Invoke($null,$null)}
+ if($script:cues.Count -ne 8 -or $script:volumes[-1] -ne .26){throw 'preview gain or count'}
+   Expect 'nav1 reveal1 turn1 send result right wrong finish'
+   $config.Invoke($null,@($true,38))
+   $level.Invoke($null,$null)
+   if($script:volumes[-1] -ne .38){throw 'preview level not applied'}
+   $preview.Invoke($null,$null)
+   Expect 'finish nav1'
+   $choose=$sound.GetMethod('Take',$s)
+   foreach($group in 'nav','turn','tab','tap','reveal'){
+     $prev=''
+     foreach($attempt in 1..24){
+       $pick=$choose.Invoke($null,@($group))
+       if($pick -eq $prev -or $pick -notin $ids){throw "invalid take for $group"}
+       $prev=$pick
+     }
+   }
+ $config.Invoke($null,@($true,40))
+ 'PASS PCM assets, cold start, typing, user vs automatic tabs, mute, nested speech/recording, takes'
+ Wait-Render 190
+ Touch (Part OpenStudy);Push OpenStudy;Wait-Render 610;Expect 'nav[123]'
+   $homePeer=[Windows.Automation.Peers.ButtonAutomationPeer]::new((Part NavHome))
+   $homePeer.GetPattern([Windows.Automation.Peers.PatternInterface]::Invoke).Invoke()
+   Wait-Render 420;Expect 'nav[123]'
+   $homePeer.GetPattern([Windows.Automation.Peers.PatternInterface]::Invoke).Invoke()
+   Wait-Render 320;Expect ''
+   $t.GetMethod('OpenStudy',$f).Invoke($w,$null)
+   Wait-Render 480;Expect ''
+ Push StartStudyCards;Wait-Render 560;Expect 'start'
+ Push StudyRevealBtn;Wait-Render 570;Expect 'reveal[123]'
+ Push StudyRateGood;Wait-Render 540;Expect 'turn[123]'
+ Push StudyUndoBtn;Wait-Render 570;Expect 'back'
+ Push ExitStudySession;Wait-Render 450;Expect 'close'
+ Push ResumeLesson;Wait-Render 540;Expect ''
+ $sound.GetMethod('Shutdown',$s).Invoke($null,$null)
+ 'PASS study entry, reveal, answer, undo and silent resume'
+}
+function Test-Launch([string]$mode){
+ $pref=Read-Field preferences
+ $pref.RhineTheme=$mode -ne 'classic'
+ $pref.ReduceDesktopMotion=$mode -eq 'reduced'
+ $w.WindowStartupLocation='Manual';$w.Left=-3400;$w.Top=10
+ $w.ShowInTaskbar=$false;$w.ShowActivated=$false
+ $launch=$t.GetMethod('RequestOpen',$f)
+ if($mode -in 'background','recent'){
+   $null=[Windows.Interop.WindowInteropHelper]::new($w).EnsureHandle()
+   $t.GetMethod('EnsureWorkspace',$f).Invoke($w,$null)
+   Wait-Render 150
+   if($w.IsVisible -or (Read-Field boot)){throw 'silent startup began presentation'}
+   $command=$app.GetType('Pisces.Resident+Command')
+   $action=if($mode -eq 'recent'){'Recent'}else{'Open'}
+   $t.GetMethod('TrayCommand',$f).Invoke($w,@([Enum]::Parse($command,$action)))
+ }else{$launch.Invoke($w,@(($mode -eq 'settings')))}
+ $layer=Read-Field boot
+ $buttons=(Part HideDesktop).Parent
+ $z=[Windows.Controls.Panel]::GetZIndex($buttons)
+ $motion=[Windows.SystemParameters]::ClientAreaAnimation -and ![Windows.SystemParameters]::HighContrast
+ if($motion -and $mode -notin 'classic','reduced','settings'){
+   if(!$layer -or $z -le [Windows.Controls.Panel]::GetZIndex($layer)){throw 'missing boot or hidden window controls'}
+   $time=$layer.GetType().GetField('TimeProperty',$s).GetValue($null)
+   Wait-Render 410
+   if($layer.GetValue($time) -le 0){throw 'clock stopped'}
+   switch($mode){
+     {$_ -in 'background','recent'} {
+       $launch.Invoke($w,@($false))
+       if((Read-Field boot) -ne $layer){throw 'duplicate activation interrupted intro'}
+       Wait-Render 2850
+       if($mode -eq 'recent' -and !(Part RecentPanel).IsVisible){throw 'startup lost tray destination'}
+     }
+     'skip' {
+       $e=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,'Left')
+       $e.RoutedEvent=[Windows.UIElement]::PreviewMouseDownEvent
+       $layer.RaiseEvent($e)
+       if(!$e.Handled){throw 'click escaped into desktop'}
+     }
+     'key' {
+       $e=[Windows.Input.KeyEventArgs]::new([Windows.Input.Keyboard]::PrimaryDevice,[Windows.PresentationSource]::FromVisual($w),0,'Escape')
+       $e.RoutedEvent=[Windows.UIElement]::PreviewKeyDownEvent
+       $w.RaiseEvent($e)
+       if(!$e.Handled){throw 'Escape was not consumed'}
+     }
+     'minimize' {$w.WindowState='Minimized';Wait-Render 180;$w.WindowState='Normal'}
+     'tray' {$w.Close();Wait-Render 210}
+     'handoff' {
+       # Sample fixed frames so host frame rate cannot hide input leaks.
+       $layer.BeginAnimation($time,$null)
+       $left=[Windows.Point]::new($layer.ActualWidth*.1,$layer.ActualHeight*.5)
+       $right=[Windows.Point]::new($layer.ActualWidth*.9,$layer.ActualHeight*.5)
+       foreach($ms in 1890,2020,2335,2640){
+         $layer.SetValue($time,[double]$ms)
+         Wait-Render 85
+         $lhs=($layer.InputHitTest($left) -eq $layer)
+         $rhs=($layer.InputHitTest($right) -eq $layer)
+         if($lhs -ne ($ms -lt 2335) -or $rhs -ne ($ms -lt 2640)){
+           throw "startup hit target differs from exposure at $ms ms ($lhs, $rhs)"
+         }
+       }
+       $t.GetMethod('CloseBoot',$f).Invoke($w,$null)
+     }
+     'play' {
+       $w.Width=410;$w.Height=355;Wait-Render 150
+       $w.Width=1190;$w.Height=730;Wait-Render 200
+       $limit=[Diagnostics.Stopwatch]::StartNew()
+       $seen=$false
+       while((Read-Field boot) -and $limit.Elapsed.TotalSeconds -lt 4){
+         if($layer.GetValue($time) -gt 1740){$seen=$true}
+         Wait-Render 31
+       }
+       if(!$seen){throw 'did not reach handoff'}
+       Push Config
+       (Part TabAppearance).IsChecked=$true
+       Wait-Render 500
+       Push ReplayBoot
+       Wait-Render 230
+       if(!(Read-Field boot)){throw 'missing replay'}
+       Wait-Render 2740
+       if((Read-Field boot) -or !(Part TabAppearance).IsChecked -or !(Part SettingsPanel).IsVisible){throw 'replay lost settings'}
+       Push NavHome
+       Wait-Render 360
+     }
+   }
+   Wait-Render 165
+   if($layer.Parent -or $layer.HasAnimatedProperties){throw 'startup plate still attached'}
+ }elseif($layer){throw "boot inappropriate in $mode"}
+ if((Read-Field boot) -or [Windows.Controls.Panel]::GetZIndex($buttons) -ne 0){throw 'startup cleanup failed'}
+ if($mode -notin 'settings','tray'){$w.Close();Wait-Render 115}
+ if($mode -ne 'settings'){
+   $launch.Invoke($w,@($false));Wait-Render 195
+   if((Read-Field boot) -or !(Part HomeSource).IsVisible){throw 'replayed or missing desk on restore'}
+ }elseif(!(Part SettingsPanel).IsVisible){throw 'missing settings'}
+ "PASS launch $mode"
 }
 function Test-RhineFlow {
  $pref=Read-Field preferences
@@ -397,7 +737,20 @@ function Test-RhineFlow {
  Check-Specimen $scope $false
  Check-Specimen (Read-Field rhineScope) $motion
  'PASS reversible settings preview, cancel and editor state'
- foreach($name in 'OpenRecent','OpenStudy','OpenUsage','NavHome','OpenStudy'){Push $name; Wait-Render 86}
+ $plate=Read-Field railPlate
+ $filaments=Read-Field railFibres
+ $glare=(Read-Field rhineShell).FindName('RailGlint')
+ $marker=(Read-Field rhineShell).FindName('RailMarker')
+ foreach($name in 'OpenRecent','OpenStudy','OpenUsage','NavHome','OpenStudy'){
+   Push $name
+   Wait-Render 86
+   if((Read-Field railPlate) -ne $plate -or (Read-Field railFibres) -ne $filaments -or
+      !$plate.IsVisible -or $plate.Opacity -ne 1 -or $plate.IsHitTestVisible){throw 'navigation plate replaced, dimmed or blocking input'}
+   if($motion -and ($glare.RenderTransform -ne $plate.RenderTransform -or
+       [Math]::Abs($marker.RenderTransform.Y-$plate.RenderTransform.Y) -gt 1)){
+      throw 'marker or glint drifted away during interrupted navigation'
+   }
+ }
  if($motion){
    $scans=Read-Field sectionScans
    $phases=foreach($key in 'StartStudyQuiz','StartStudySpell','StartStudyReviewAll'){
@@ -413,6 +766,17 @@ function Test-RhineFlow {
  }
  Wait-Render 740
  Test-RailMotion $motion
+ if([Math]::Abs($plate.RenderTransform.Y) -gt .1 -or
+   [Math]::Abs([Windows.Controls.Canvas]::GetTop($plate)-[Windows.Controls.Canvas]::GetTop((Part OpenStudy))) -gt 1){
+   throw 'plate did not settle on final destination'
+ }
+ foreach($tab in (Read-Field rhineTabs)){
+   $active=[int]((Read-MotionField $tab Button).Name -eq 'OpenStudy')
+   if((Read-MotionField $tab Lettering).Opacity -ne $active -or (Read-MotionField $tab Row).Opacity -ne (1-$active)){
+     throw 'stale navigation lettering or row opacity'
+   }
+ }
+ 'PASS continuous navigation plate, marker and final lettering'
  Test-RhineSections $motion
  if((Read-Field navCurrent) -ne 'OpenStudy' -or (Read-Field rhineShell).FindName('RailGlint').Opacity -ne 0){throw 'stale navigation effect'}
  Picture RhinePlan
@@ -439,6 +803,8 @@ function Test-RhineFlow {
  'PASS rapid navigation, dark session, reveal, restore, reduced motion'
 }
 try{
+ if($UiAudio){Test-UiAudio;return}
+ if($LaunchCase){Test-Launch $LaunchCase;return}
  $pref=Read-Field preferences
  if(!$pref.RhineTheme){throw 'new installations should use Rhine'}
  $decode=$pref.GetType().GetMethod('Decode')
@@ -454,6 +820,8 @@ try{
  $pref.RhineTheme=($RhineTheme -or $RhineFlow)
  'PASS new install, old settings, preview migration and saved appearance'
  Show-Desktop
+ if(Read-Field boot){$t.GetMethod('CloseBoot',$f).Invoke($w,$null)}
+ if($QuizLayout){Test-QuizLayout;return}
  if($RhineFlow){Test-RhineFlow;return}
  if($WorkspaceFlow){Test-WorkspaceFlow;return}
  if($NativeEdges){Capture HomeTranslate}

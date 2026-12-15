@@ -325,8 +325,11 @@ namespace Pisces
             elapsed+=step*(1+excitation*.68);
             excitation=Math.Max(0,excitation-step/.68);
             if(pointer!=null && pointer.Active)pointer.Step(step);
-            DrawTissue(elapsed);
-            Frames++;
+            // Never wait for a previous GPU upload on the window dispatcher.
+            // Keep the last complete sheet and its beads together until writable.
+            if(!sheet.TryLock(new Duration(TimeSpan.Zero)))return;
+            try {DrawTissue(elapsed);Frames++;}
+            finally {sheet.Unlock();}
         }
     }
 }

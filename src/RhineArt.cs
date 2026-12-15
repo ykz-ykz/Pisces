@@ -57,7 +57,7 @@ namespace Pisces
         }
         internal static Grid Panel()
         {
-            var p=new Grid{IsHitTestVisible=false,Background=Wash("#FFFDFCFA","#FFE6E3DC",45)};
+            var p=new Grid{IsHitTestVisible=false,Background=Wash("#FFFDFCFA","#FFE6E3DC",45),CacheMode=new BitmapCache()};
             // Edge highlights and a cast shadow on a blank layer leave text on the device pixel grid.
             p.Children.Add(new Border{BorderThickness=new Thickness(1),BorderBrush=Ink("#E8FFFFFF"),Background=Wash("#8CFFFFFF","#20E3DFD8",63),
                 Effect=new System.Windows.Media.Effects.DropShadowEffect{Color=Color.FromRgb(87,70,43),Opacity=.21,ShadowDepth=6,BlurRadius=15,Direction=278}});

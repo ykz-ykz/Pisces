@@ -1,5 +1,17 @@
 # Pisces 项目致谢
 
+## 界面与动效参考
+
+「莱茵生命」主题的视觉与动效灵感来自鹰角网络《明日方舟》的莱茵生命系列宣传片。感谢原作美术与动效团队。
+
+感谢彗心提供设计灵感。
+
+感谢 [WPF UI](https://github.com/lepoco/wpfui) 与 [WinUI Gallery](https://github.com/microsoft/WinUI-Gallery) 提供桌面导航、控件状态与页面层级的参考。[LiveCharts2](https://github.com/Live-Charts/LiveCharts2) 的折线图示例用于对照时间轴和读数体验。
+
+感谢 feitangyuan 的 [motion-web](https://github.com/feitangyuan/motion-web)。Pisces 的 WPF 动效参考了其中的时长、缓动、中断和减少动态效果的指导。该开发技能的文档和素材遵循其 [CC BY-NC 4.0 声明](https://github.com/feitangyuan/motion-web/blob/main/LICENSE)。
+
+浮窗的玻璃边缘与高光参考了 Liquid Glass Design 收录的 Allan Langer 作品 [Liquid Glass Mode: On](https://liquidglassdesign.com/gallery/liquid-glass-mode-on)。
+
 ## 词典与构词数据
 
 美式音标来自 [ipa-dict](https://github.com/open-dict-data/ipa-dict) 的 dohliam 及贡献者。该词表沿用卡内基梅隆大学与社区的 [CMUdict](https://github.com/cmusphinx/cmudict)，由 Lingliang Zhang 的 [cmudict-ipa](https://github.com/lingz/cmudict-ipa) 转写，重音标注受益于 Kyle Gorman 的 [syllabify](https://github.com/kylebgorman/syllabify)。Pisces 将词表按首字母重新打包，保留了 ipa-dict、cmudict-ipa 的 MIT 声明及 CMUdict 的原始许可。
@@ -26,14 +38,6 @@
 
 Pisces 在 Windows 的 .NET Framework 上运行，使用 WPF、Windows Forms、UI Automation、Windows OCR 与系统语音。感谢 Microsoft 及相关项目贡献者。在线翻译使用用户选择的模型服务，云朗读可选阿里云百炼。
 
-感谢 ChatGPT-6.2 提供前后端实现。
+[Html Agility Pack](https://github.com/zzzprojects/html-agility-pack/tree/v1.12.4) 用于提取剪贴板中的 HTML 正文和解析 GitHub 发布说明。程序内附 MIT 许可原文。
 
-## 界面与动效参考
-
-感谢 [WPF UI](https://github.com/lepoco/wpfui) 与 [WinUI Gallery](https://github.com/microsoft/WinUI-Gallery) 提供桌面导航、控件状态与页面层级的参考。[LiveCharts2](https://github.com/Live-Charts/LiveCharts2) 的折线图示例用于对照时间轴和读数体验。
-
-感谢 feitangyuan 的 [motion-web](https://github.com/feitangyuan/motion-web)。Pisces 的 WPF 动效参考了其中的时长、缓动、中断和减少动态效果的指导。该开发技能的文档和素材遵循其 [CC BY-NC 4.0 声明](https://github.com/feitangyuan/motion-web/blob/main/LICENSE)。
-
-感谢彗心提供灵感。
-
-浮窗的玻璃边缘与高光参考了 Liquid Glass Design 收录的 Allan Langer 作品 [Liquid Glass Mode: On](https://liquidglassdesign.com/gallery/liquid-glass-mode-on)。
+感谢 OpenAI 的 ChatGPT 和 Codex 在代码实现、测试和文档整理方面提供协助。

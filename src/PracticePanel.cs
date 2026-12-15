@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace Pisces
 {
@@ -18,6 +19,13 @@ namespace Pisces
         bool ExtraPractice {get{return journey!=null && journey.Extra;}}
         int SpellCue {get{return journey==null?2:journey.Options.Cue;}}
         static readonly string[] PracticeNames={"轻量","标准","深度","自定义"};
+        static readonly string[] PracticeNotes={
+            "专注看词回忆，没记住的词会在本轮结束前再出现。",
+            "薄弱词加练选义和拼写，每组再抽查一个熟词。",
+            "每个词都练习回忆、选义和拼写。",
+            "先看词回忆，再按你的选择练习选义和拼写。",
+            "重点抽查会练习薄弱词，并从每组再选一个熟词。"
+        };
         static readonly string[] CueNames={"语境拼写","看义拼写","听音拼写"};
 
         StudySessionCard[] WeakPracticeCards(int bit,VocabEntry[] all,StudyPlan plan)
@@ -119,9 +127,11 @@ namespace Pisces
             try{practice=VocabStore.Local.PracticeSettings();}
             catch(StudyStorageException ex){status.Text=ex.Message;}
             var names=new[]{"PracticeMode","PracticeGroup","PracticeQuiz","PracticeSpell","PracticeCue"};
+            Part<TextBlock>("PracticeNoteMeasure").Text=PracticeNotes.OrderByDescending(n=>n.Length).First();
             int[] values={practice.Mode,practice.Group/5-1,practice.Choices,practice.Spelling,practice.Cue};
             for(int i=0;i<names.Length;i++){
                 var picker=Part<ListBox>(names[i]);
+                for(int col=0;col<picker.Items.Count;col++)Grid.SetColumn((ListBoxItem)picker.Items[col],col);
                 picker.SelectedIndex=values[i];
 
                 picker.SelectionChanged+=delegate(object sender,SelectionChangedEventArgs e) {
@@ -141,10 +151,7 @@ namespace Pisces
                     practice=next;
                     var box=Part<Border>("PracticeSettingsBox");
                     bool animate=box.IsVisible && !(System.Windows.Input.InputManager.Current.MostRecentInputDevice is System.Windows.Input.KeyboardDevice);
-                    var note=Part<TextBlock>("PracticeNote");
-                    var previous=note.Text;
-                    ResizeStudyFrame(box,UpdatePracticeOptions,animate);
-                    if(animate && previous!=note.Text)MoveStudyVisual(note,0,0,2,.45,1,145);
+                    UpdatePracticeOptions(animate && WorkspaceMotion);
                 };
             }
             Click("ResumeLesson",ResumeLesson);
@@ -164,11 +171,12 @@ namespace Pisces
                 var mode=Part<ListBox>("PracticeMode");
                 mode.Tag=compact?"compact":null;
                 mode.Height=compact?34:72;
-                Part<TextBlock>("PracticeNote").Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+                Part<Grid>("PracticeNoteArea").Visibility=compact?Visibility.Collapsed:Visibility.Visible;
                 Part<DockPanel>("PracticeCaption").Margin=new Thickness(0,0,0,compact?8:16);
                 Part<ScrollViewer>("PracticeScroll").Margin=new Thickness(0,Math.Max(0,Math.Min(75,layer.ActualHeight-430)),0,0);
                 Part<Border>("PracticeSettingsBox").Padding=compact?new Thickness(12,9,12,10):slim?new Thickness(12):new Thickness(23,19,23,23);
-                foreach(DockPanel row in Part<StackPanel>("PracticeRows").Children){
+                foreach(var name in new[]{"PracticeGroupSlot","PracticeQuizSlot","PracticeSpellSlot","PracticeCueSlot"}){
+                    var row=Part<DockPanel>(name);
                     var label=(TextBlock)row.Children[0];
                     bool stack=layer.ActualWidth<300;
                     row.Margin=new Thickness(0,compact?7:13,0,0);
@@ -194,6 +202,7 @@ namespace Pisces
             var overlay=Part<Grid>("PracticeLayer");
             var page=Part<ScrollViewer>("StudyDashScroll");
             bool show=overlay.Visibility!=Visibility.Visible;
+            UiSound.Cue(this,show?"open":"close");
             if(show){
                 overlay.Visibility=Visibility.Visible;
                 overlay.IsHitTestVisible=true;
@@ -214,20 +223,56 @@ namespace Pisces
                 });
             }
         }
-        void UpdatePracticeOptions()
+        // Each stack measures its rows at full height, even while its viewport closes.
+        // The next row and the bottom of the sheet follow that same moving edge.
+        void ShowPracticeRows(string name,bool show,bool animate)
+        {
+            var frame=Part<StackPanel>(name);
+            var current=frame.Tag as DoubleAnimation;
+            bool opening=current!=null ? current.To>0 : frame.Visibility==Visibility.Visible;
+            if(animate && opening==show)return;
+            // ActualHeight includes the clipped part of a StackPanel. On reversal
+            // use the animated height that the parent is allocating right now.
+            double from=current!=null?frame.Height:frame.IsVisible?frame.ActualHeight:0;
+            double alpha=frame.IsVisible?frame.Opacity:0;
+            frame.IsHitTestVisible=show;
+            System.Windows.Input.KeyboardNavigation.SetTabNavigation(frame,show?
+                System.Windows.Input.KeyboardNavigationMode.Continue:System.Windows.Input.KeyboardNavigationMode.None);
+            Action finish=delegate{
+                frame.Tag=null;
+                frame.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+                frame.Height=double.NaN;
+                frame.Opacity=1;
+                frame.BeginAnimation(HeightProperty,null);
+                frame.BeginAnimation(OpacityProperty,null);
+            };
+            var host=(FrameworkElement)frame.Parent;
+            if(!animate || host.ActualWidth<=0){finish();return;}
+            frame.Visibility=Visibility.Visible;
+            double to=0;
+            if(show)foreach(FrameworkElement row in frame.Children){
+                row.Measure(new Size(host.ActualWidth,double.PositiveInfinity));
+                to+=row.DesiredSize.Height;
+            }
+            if(Math.Abs(to-from)<.5){finish();return;}
+            var travel=Transition(from,to,190);
+            var fade=Transition(alpha,show?1:0,190);
+            travel.EasingFunction=fade.EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut};
+            travel.FillBehavior=fade.FillBehavior=FillBehavior.HoldEnd;
+            frame.Tag=travel;
+            travel.Completed+=delegate{if(frame.Tag==travel)finish();};
+            frame.Height=from;
+            frame.Opacity=alpha;
+            frame.BeginAnimation(HeightProperty,travel);
+            frame.BeginAnimation(OpacityProperty,fade);
+        }
+        void UpdatePracticeOptions(bool animate=false)
         {
             Part<TextBlock>("PracticeLabel").Text=PracticeNames[practice.Mode]+(practice.Mode==3?"":"模式");
-            foreach(var name in new[]{"PracticeQuizSlot","PracticeSpellSlot"})
-                Part<DockPanel>(name).Visibility=practice.Mode==3?Visibility.Visible:Visibility.Collapsed;
-            Part<DockPanel>("PracticeCueSlot").Visibility=practice.SpellScope>0?Visibility.Visible:Visibility.Collapsed;
-            Part<DockPanel>("PracticeGroupSlot").Visibility=practice.Mode!=0?Visibility.Visible:Visibility.Collapsed;
-            string note=new[]{
-                "专注看词回忆，没记住的词会在本轮结束前再出现。",
-                "薄弱词加练选义和拼写，每组再抽查一个熟词。",
-                "每个词都练习回忆、选义和拼写。",
-                "先看词回忆，再按你的选择练习选义和拼写。"
-            }[practice.Mode];
-            if(practice.Mode==3 && practice.SpellScope==1)note="重点抽查会练习薄弱词，并从每组再选一个熟词。";
+            ShowPracticeRows("PracticeGroupFrame",practice.Mode!=0,animate);
+            ShowPracticeRows("PracticeCustomFrame",practice.Mode==3,animate);
+            ShowPracticeRows("PracticeCueFrame",practice.SpellScope>0,animate);
+            string note=PracticeNotes[practice.Mode==3 && practice.SpellScope==1?4:practice.Mode];
             Part<TextBlock>("PracticeNote").Text=note;
             Part<Button>("PracticeToggle").ToolTip="学习方式 · "+note;
         }

@@ -198,6 +198,7 @@ namespace Pisces
                     if(!CancelServiceAddition()){
                         Part<CheckBox>("RhineTheme").IsChecked=preferences.RhineTheme;
                         SuspendSettings();Part<Button>("Config").Focus();
+                        LoadUiSoundFields();
                     }
                     e.Handled = true;
                 }
@@ -313,11 +314,12 @@ namespace Pisces
             }
             return IntPtr.Zero;
         }
-        void Reveal(bool nearCursor)
+        void Reveal(bool nearCursor,bool settings=false)
         {
             if (quitting) return;
             EnsureWorkspace();
-            Show();
+            if(!nearCursor && !settings)PrepareDesktopIntro();
+            if(!IsVisible)Show();
             if(WindowState==WindowState.Minimized)SystemCommands.RestoreWindow(this);
             if (nearCursor)
             {
@@ -329,7 +331,7 @@ namespace Pisces
                 int y = Math.Max(bounds.Top, Math.Min(p.Y + 16, bounds.Bottom - (int)(ActualHeight * scale.M22)));
                 Native.SetWindowPos(host.Handle, IntPtr.Zero, x, y, 0, 0, 0x15);
             }
-            Activate();
+            if(!IsActive)Activate();
         }
         internal void RequestOpen(bool settings)
         {
@@ -342,7 +344,7 @@ namespace Pisces
                 if(frozenScreen!=null)frozenScreen.Close();
                 return;
             }
-            Reveal(false);
+            Reveal(false,settings);
             if(settings){CloseRecent();CloseUsageHistory();CloseStudy();if(!editing)Settings();}
         }
         void ShowHome()
@@ -740,43 +742,54 @@ namespace Pisces
                 Padding = new Thickness(0), VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         }
+        // Live readings and saved translations should follow the same layout,
+        // including context, pronunciation and tables.
+        void AddExcerpt(StackPanel page,string before,string original,string after,string translated,
+            string expansion,string ipa,string language)
+        {
+            if(RhineActive){
+                AddRhineExcerpt(page,before,original,after,translated,expansion,ipa,language);
+                return;
+            }
+            if(!String.IsNullOrWhiteSpace(original))
+                page.Children.Add(BuildSourceCard(before,original,after));
+            if(!String.IsNullOrWhiteSpace(translated))
+                TableLayout.Populate(page,translated,text=>Selectable(text,18));
+            if(!String.IsNullOrWhiteSpace(expansion))
+                page.Children.Add(new TextBlock{ Text=expansion, Foreground=Muted, FontSize=14,
+                    TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,3,0,0) });
+            if(!String.IsNullOrWhiteSpace(ipa))
+                page.Children.Add(new TextBlock{ Text=language=="en"?Pronunciation.EnglishDisplay(ipa):ipa,
+                    Foreground=Muted, Margin=new Thickness(0,3,0,4) });
+        }
         void Render()
         {
             if(Content==null)return;
             paper.Children.Clear();
-            if (reading == null) return;
-            if (screenshot != null)
-            {
-                if (reading.Result != null && reading.Result.blocks.All(b => b.Positioned))
-                    paper.Children.Add(new BlockPanel(reading.Result.blocks, (double)screenshot.PixelHeight / screenshot.PixelWidth));
-                else
-                    paper.Children.Add(new Image { Source = screenshot, Stretch = Stretch.Uniform, Margin = new Thickness(0,0,0,12) });
-            }
-            else if (!String.IsNullOrWhiteSpace(reading.Selection))
-            {
-                paper.Children.Add(BuildSourceCard(reading.Before, reading.Selection, reading.After));
-            }
-            if (reading.Result != null)
-            {
-                var result = reading.Result;
-                if (screenshot == null || !result.blocks.All(b => b.Positioned))
-                    TableLayout.Populate(paper, result.Plain, text => Selectable(text, 18));
-                if (!String.IsNullOrWhiteSpace(result.expansion))
-                    paper.Children.Add(new TextBlock { Text = result.expansion, Foreground = Muted, FontSize = 14,
-                        TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,3,0,0) });
-                if (!String.IsNullOrWhiteSpace(result.ipa))
-                    paper.Children.Add(new TextBlock { Text = reading.SecondLanguage=="en" ? Pronunciation.EnglishDisplay(result.ipa) : result.ipa,
-                        Foreground = Muted, Margin = new Thickness(0,3,0,4) });
+            if(reading==null)return;
+            var result=reading.Result;
+            bool positioned=screenshot!=null && result!=null && result.blocks.All(b=>b.Positioned);
+            if(positioned)
+                paper.Children.Add(new BlockPanel(result.blocks,(double)screenshot.PixelHeight/screenshot.PixelWidth));
+            else if(screenshot!=null)
+                paper.Children.Add(new Image{Source=screenshot,Stretch=Stretch.Uniform,Margin=new Thickness(0,0,0,12)});
+            AddExcerpt(paper,reading.Before,screenshot==null?reading.Selection:null,reading.After,
+                result==null || positioned?null:result.Plain,result==null?null:result.expansion,
+                result==null?null:result.ipa,reading.SecondLanguage);
+            if(result!=null)
                 for(int i=1;i+1<reading.History.Count;i+=2)
-                    AppendTurn(new KeyValuePair<string,string>(reading.History[i].Value,reading.History[i+1].Value),false,i==1);
-            }
+                    AppendTurn(new KeyValuePair<string,string>(reading.History[i].Value,reading.History[i+1].Value),false,(i+1)/2);
             UpdateControls();
         }
         static readonly Brush UserBubbleBg=Frozen(Color.FromRgb(231, 241, 235));
         static readonly Brush UserBubbleInk=Frozen(Color.FromRgb(28, 47, 40));
 
-        List<FrameworkElement> BuildTurnElements(string questionText,string answerText,Brush ink,Brush line,bool first)
+        List<FrameworkElement> BuildTurnElements(string questionText,string answerText,int number)
         {
+            if(RhineActive)return RhineDialogue(questionText,answerText,number);
+            var ink=(Brush)view.FindResource("Ink");
+            var line=(Brush)view.FindResource("Line");
+            bool first=number==1;
             var parts=new List<FrameworkElement>();
             if(first)
                 parts.Add(new Border { BorderThickness = new Thickness(0,1,0,0), BorderBrush = Tint, Margin = new Thickness(0,16,0,16) });
@@ -849,15 +862,18 @@ namespace Pisces
             return parts;
         }
 
-        void AppendTurn(KeyValuePair<string,string> turn,bool reveal=false,bool first=false)
+        void AppendTurn(KeyValuePair<string,string> turn,bool reveal,int number)
         {
-            var ink=(Brush)view.FindResource("Ink");
-            var line=(Brush)view.FindResource("Line");
-            foreach(var part in BuildTurnElements(turn.Key,turn.Value,ink,line,first))
+            var parts=BuildTurnElements(turn.Key,turn.Value,number);
+            foreach(var part in parts)
             {
                 paper.Children.Add(part);
                 // A fresh answer rises into place instead of appearing all at once.
                 if(!reveal || !WorkspaceMotion)continue;
+                if(RhineActive){
+                    if(paper.IsVisible)ExposeRhinePlate(part,part==parts[0]?5:75,false,part==parts[0]?"right":"down");
+                    continue;
+                }
                 var rise=new TranslateTransform();
                 part.RenderTransform=rise;
                 rise.BeginAnimation(TranslateTransform.YProperty,Transition(PeerShift,0,280));
@@ -904,10 +920,22 @@ namespace Pisces
             var api=preferences.Active;
             return api==null?"请在设置中新增 API 配置。":api.HasCredentials()?"":"请在设置中填写 API Key。";
         }
-        Task Send()
+        async Task Send()
         {
-            if(reading==null)return Task.FromResult(0);
-            return SendFor(reading,reading.Result==null ? null : question.Text.Trim());
+            var source=reading;
+            if(source==null || quitting || requests.ContainsKey(source))return;
+            string ask=source.Result==null?null:question.Text.Trim();
+            if(ask=="")return;
+            if(preferences.Active!=null && preferences.Active.HasCredentials())UiSound.Cue(this,"send");
+            var sent=await SendFor(source,ask);
+            if(!quitting && IsActive && source==reading && view!=null && Part<Grid>("Reader").IsVisible)
+                SoundResponse(sent);
+        }
+        enum SendOutcome { Ignored, Complete, Failed }
+        void SoundResponse(SendOutcome outcome)
+        {
+            if(outcome==SendOutcome.Complete)UiSound.Cue(this,"result");
+            else if(outcome==SendOutcome.Failed)UiSound.Cue(this,"reject");
         }
         void Report(Reading source,string message)
         {
@@ -921,16 +949,16 @@ namespace Pisces
                 if(source.Result==null)popup.DisplayMessage(message);
                 else popup.ActionNotice(message);
         }
-        async Task SendFor(Reading current,string ask,bool regenerate=false)
+        async Task<SendOutcome> SendFor(Reading current,string ask,bool regenerate=false)
         {
-            if (requests.ContainsKey(current) || quitting || ask=="") return;
+            if (requests.ContainsKey(current) || quitting || ask=="") return SendOutcome.Ignored;
             var profile=preferences.Active;
             if (profile==null || !profile.HasCredentials())
             {
                 string hint=ApiHint();
                 Report(current,hint);
                 if(ask==null)TranslationError(current,hint);
-                return;
+                return SendOutcome.Failed;
             }
             using (var operation = new CancellationTokenSource())
             {
@@ -950,7 +978,7 @@ namespace Pisces
                 try
                 {
                     var response = await Task.Run(() => Gemini.Ask(current, ask, profile, operation.Token,regenerate));
-                    if (quitting || operation.IsCancellationRequested) return;
+                    if (quitting || operation.IsCancellationRequested) return SendOutcome.Ignored;
                     string reply = response.Text;
                     current.LastUsage = response.Tokens;
                     if (ask == null)
@@ -989,7 +1017,7 @@ namespace Pisces
                         }
                         if(current==reading)
                         {
-                            if(Content!=null)AppendTurn(turn,true,current.History.Count==3);
+                            if(Content!=null)AppendTurn(turn,true,(current.History.Count-1)/2);
                             // Wait for the new answer's layout, then glide down to it.
                             var glide=Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(delegate {
                                 if(readerScroll!=null)readerScroll.ToEnd();
@@ -998,10 +1026,11 @@ namespace Pisces
                         }
                     }
                     Report(current,"");
+                    return SendOutcome.Complete;
                 }
                 catch (Exception ex)
                 {
-                    if (quitting || operation.IsCancellationRequested) return;
+                    if (quitting || operation.IsCancellationRequested) return SendOutcome.Ignored;
                     string error=ex is OperationCanceledException ? "请求超时，请重试。" :
                         ex is System.Net.Http.HttpRequestException ? "无法连接当前 API，请检查网络后重试。" : ex.Message;
                     Report(current,error);
@@ -1011,6 +1040,7 @@ namespace Pisces
                         question.Text=ask;
                         question.CaretIndex=question.Text.Length;
                     }
+                    return SendOutcome.Failed;
                 }
                 finally
                 {
@@ -1030,10 +1060,16 @@ namespace Pisces
             if (reading == null || reading.Result == null) return;
             status.Text = CopyText(reading.Result.Plain);
         }
+        static bool TryCopyText(string plain)
+        {
+            try { Clipboard.SetText(plain); return true; }
+            catch (System.Runtime.InteropServices.ExternalException) { return false; }
+        }
         static string CopyText(string plain)
         {
-            try { Clipboard.SetText(plain); return "译文已复制"; }
-            catch (System.Runtime.InteropServices.ExternalException) { return "剪贴板正被占用，请再试一次。"; }
+            bool ok=TryCopyText(plain);
+            UiSound.Copy(ok);
+            return ok?"译文已复制":"剪贴板正被占用，请再试一次。";
         }
         void WireLanguagePickers()
         {
@@ -1059,6 +1095,7 @@ namespace Pisces
             editing = true;
             if(draft==null)LoadSettingsDraft();
             Part<Grid>("SettingsPanel").Visibility = Visibility.Visible;
+            ApplyUiSoundPreview();
             Part<RadioButton>("Tab"+settingsSection).Focus();
             UpdateWorkspace();
         }
@@ -1077,6 +1114,7 @@ namespace Pisces
             Part<CheckBox>("ShowTokenUsage").IsChecked = preferences.ShowTokenUsage;
             Part<CheckBox>("DesktopMotion").IsChecked=!preferences.ReduceDesktopMotion;
             Part<CheckBox>("RhineTheme").IsChecked=preferences.RhineTheme;
+            LoadUiSoundFields();
             Part<CheckBox>("DesktopGlass").IsChecked=!preferences.SolidDesktopBackground;
             Part<ComboBox>("GlassPicker").SelectedIndex=(int)preferences.Glass;
             Part<ComboBox>("CapturePicker").SelectedIndex=(int)preferences.Capture;
@@ -1102,6 +1140,7 @@ namespace Pisces
                 next.ShowTokenUsage=Part<CheckBox>("ShowTokenUsage").IsChecked==true;
                 next.ReduceDesktopMotion=Part<CheckBox>("DesktopMotion").IsChecked!=true;
                 next.RhineTheme=Part<CheckBox>("RhineTheme").IsChecked==true;
+                StoreUiSoundFields(next);
                 next.SolidDesktopBackground=Part<CheckBox>("DesktopGlass").IsChecked!=true;
                 next.Glass=(GlassMode)Math.Max(0,Part<ComboBox>("GlassPicker").SelectedIndex);
                 next.Capture=(CaptureMode)Math.Max(0,Part<ComboBox>("CapturePicker").SelectedIndex);
@@ -1130,6 +1169,7 @@ namespace Pisces
                 UpdateControls();
                 UpdateHints();
                 CloseSettings();
+                UiSound.Cue(this,"save");
                 status.Text = next.Active==null?"已保存，暂无 API 配置。":!next.Active.HasCredentials()?ApiHint():"已启用 "+next.Active.Name+" · "+next.Active.Model;
             }
             catch (ArgumentException ex) { Part<TextBlock>("SettingsError").Text = ex.Message; }

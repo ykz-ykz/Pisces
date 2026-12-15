@@ -28,6 +28,8 @@ namespace Pisces
         public bool ShowTokenUsage { get; set; }
         public bool ReduceDesktopMotion { get; set; }
         public bool RhineTheme { get; set; }
+        public bool UiSounds { get; set; }
+        public int UiSoundVolume { get; set; }
         public int AppearanceVersion { get; set; }
         public bool SolidDesktopBackground { get; set; }
         public string FirstLanguage { get; set; }
@@ -45,6 +47,8 @@ namespace Pisces
         public Preferences()
         {
             RhineTheme=true;
+            UiSounds=true;
+            UiSoundVolume=40;
             Profiles=new List<ApiProfile>();
             SelectKey="Ctrl+Alt+L"; SnipKey="Ctrl+Alt+S"; ExpandWords=true; ExampleCount=1; ShowTokenUsage=false;
             FirstLanguage=TranslationLanguage.DefaultFirst;SecondLanguage=TranslationLanguage.DefaultSecond;
@@ -121,6 +125,7 @@ namespace Pisces
             if(CompatibleRecording){Capture=CaptureMode.Compatible;CompatibleRecording=false;}
             if(EnglishSpeechVoice!="loongandy_v3")EnglishSpeechVoice=null;
             if(ExampleCount!=2)ExampleCount=1;
+            UiSoundVolume=Math.Max(0,Math.Min(100,UiSoundVolume));
             SpeechKey=(SpeechKey ?? "").Trim();
             SpeechHost=String.IsNullOrEmpty(SpeechHost) ? BailianSpeech.Beijing : SpeechHost.ToLowerInvariant();
             if(!BailianSpeech.IsHost(SpeechHost))throw new ArgumentException("请选择有效的百炼语音地域。");

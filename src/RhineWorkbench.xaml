@@ -77,7 +77,8 @@
           <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <DockPanel Name="LanguageBar" LastChildFill="False">
-          <Grid Name="Clear" DockPanel.Dock="Right" MinWidth="27"/>
+          <!-- The clear button collapses on an empty draft. Keep both axes of its slot. -->
+          <Grid Name="Clear" DockPanel.Dock="Right" MinWidth="27" MinHeight="27"/>
           <Grid Name="Paste" DockPanel.Dock="Right"/>
           <Grid Name="Language"/>
           <Button Name="Reverse" Style="{DynamicResource Quiet}" Padding="7,4" Margin="2,0" ToolTip="将译文放入原文框（可撤销）" AutomationProperties.Name="交换原文和译文">
@@ -150,7 +151,7 @@
         <Grid Name="Folio" VerticalAlignment="Bottom" Margin="10,0,15,10">
           <!-- The top of the tab is inside the layout, outside the card's reveal mask. -->
           <Grid Name="FolioCard" Margin="0,9,0,0">
-            <Border Background="#FFFCFAF5">
+            <Border Background="#FFFCFAF5" CacheMode="BitmapCache">
               <Border.Effect><DropShadowEffect Color="#685026" Opacity=".19" BlurRadius="13" ShadowDepth="6" Direction="275"/></Border.Effect>
             </Border>
             <Border BorderBrush="#FFFFFF" BorderThickness="1">
@@ -187,7 +188,8 @@
       </Grid>
     </Grid>
   </Grid>
-  <Grid Name="CompactFolio" Margin="0,15,0,0" Visibility="Collapsed"/>
+  <!-- The top gutter travels with the card, inside its animated height. -->
+  <Grid Name="CompactFolio" Visibility="Collapsed"/>
   <Grid Name="Feedback"/>
   <Grid Name="Analysis" ClipToBounds="True"/>
   <Grid Name="QuickBar" Margin="3,10" VerticalAlignment="Center">

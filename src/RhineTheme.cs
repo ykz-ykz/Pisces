@@ -32,6 +32,7 @@ namespace Pisces
         T R<T>(string name) where T:FrameworkElement {return (T)rhineShell.FindName(name);}
         void WireRhine()
         {
+            Click("ReplayBoot",delegate {BeginBoot(true);});
             var switcher=Part<CheckBox>("RhineTheme");
             switcher.Checked+=PreviewRhine;
             switcher.Unchecked+=PreviewRhine;
@@ -64,12 +65,14 @@ namespace Pisces
                     ApplyDesktopAppearance();
                 }
                 if(trend!=null)trend.SetPalette(enabled);
+                Part<Button>("ReplayBoot").Visibility=enabled?Visibility.Visible:Visibility.Collapsed;
                 RefreshRhineControls();
+                RefreshRhineConversation();
                 FitWorkspace(ActualWidth>0?ActualWidth:Width);
                 if(enabled)SetRhineImmersion();
                 else Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>PlaceNavMark(false)));
                 UpdateHints();
-                if(about!=null)about.Close();
+                if(about!=null)about.CloseForThemeChange();
                 if(motion && IsVisible && WorkspaceMotion){
                     if(enabled)StartRhineOptics();
                     else view.BeginAnimation(OpacityProperty,Transition(.92,1,180));
@@ -123,8 +126,6 @@ namespace Pisces
             ThemedTree(view,false);
             rhineReferences.Clear();
             RhineSet(Part<Border>("SectionMark"),OpacityProperty,0d);
-            RhineSet(Part<System.Windows.Shapes.Rectangle>("CaptionSquare"),Rectangle.RadiusXProperty,0d);
-            RhineSet(Part<System.Windows.Shapes.Rectangle>("CaptionSquare"),Rectangle.RadiusYProperty,0d);
             RhineSet(Part<DockPanel>("WorkbenchHeading"),VisibilityProperty,Visibility.Collapsed);
             RhineSet(Part<Border>("StudyPlanInset"),Border.BackgroundProperty,RhineArt.Wash("#F2F2ED","#DDDAD1",39));
             DecorateRhinePlan();
@@ -134,7 +135,8 @@ namespace Pisces
             Image.SourceProperty,TextElement.ForegroundProperty,Control.BorderBrushProperty,Border.BorderBrushProperty,Shape.FillProperty,Shape.StrokeProperty};
         void ThemedTree(FrameworkElement node,bool session)
         {
-            if(node.Name=="RhineSwatch")return;
+            // These two dynamic documents are rebuilt from their models on a theme swap.
+            if(node.Name=="RhineSwatch" || node.Name=="Paper" || node.Name=="RecentDetailBody")return;
             if(node.Name=="StudySession")session=true;
             foreach(var dp in rhineValues){
                 if(session && dp!=StyleProperty && dp!=ContentControl.ContentTemplateProperty)continue;

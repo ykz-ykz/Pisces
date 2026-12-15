@@ -12,6 +12,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace Pisces
 {
@@ -48,8 +49,13 @@ namespace Pisces
     {
         static readonly Assembly AppAssembly=typeof(AboutWindow).Assembly;
         static readonly Regex Link=new Regex(@"\[([^\]]+)\]\((https://[^)]+)\)");
-        readonly RichTextBox article=new RichTextBox {IsReadOnly=true,IsDocumentEnabled=true,IsReadOnlyCaretVisible=false,
-            Background=Brushes.Transparent,BorderThickness=new Thickness(),Padding=new Thickness(),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        RichTextBox article;
+        readonly LensWindow.RhineTabStrip tabMotion;
+        readonly Grid pages=new Grid{ClipToBounds=true};
+        readonly RichTextBox acknowledgements;
+        RichTextBox legal;
+        TranslateTransform reveal;
+        bool presented,changingTheme;
         readonly FlowDocument credits=new FlowDocument(),licenses=new FlowDocument();
         readonly RadioButton names=new RadioButton(),terms=new RadioButton();
         internal void SelectPage(bool license){(license?terms:names).IsChecked=true;}
@@ -61,6 +67,7 @@ namespace Pisces
             var area=SystemParameters.WorkArea;
             Width=Math.Min(584,area.Width);Height=Math.Min(570,area.Height);
             MinWidth=Math.Min(340,area.Width);MinHeight=Math.Min(310,area.Height);
+            UiSound.Watch(this);
             Resources.MergedDictionaries.Add(theme);
             Background=(Brush)theme["AppBackdrop"];
             FontFamily=new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
@@ -77,23 +84,20 @@ namespace Pisces
             var actions=new StackPanel {Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
             System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(actions,true);
             DockPanel.SetDock(actions,Dock.Right);bar.Children.Add(actions);
-            var minimize=Caption("最小化","M3 8 H13");
-            var maximize=Caption("最大化","M5.5,2.5 H10.5 Q13.5,2.5 13.5,5.5 V10.5 Q13.5,13.5 10.5,13.5 H5.5 Q2.5,13.5 2.5,10.5 V5.5 Q2.5,2.5 5.5,2.5 Z");
-            var close=Caption("关闭","M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5","CaptionClose");
+            var minimize=Caption("最小化","CaptionMinimizeIcon");
+            var maximize=Caption("最大化","CaptionMaximizeIcon");
+            var close=Caption("关闭","CaptionCloseIcon","CaptionClose");
             actions.Children.Add(minimize);actions.Children.Add(maximize);actions.Children.Add(close);
             minimize.Click+=delegate{SystemCommands.MinimizeWindow(this);};
             maximize.Click+=delegate{if(WindowState==WindowState.Maximized)SystemCommands.RestoreWindow(this);else SystemCommands.MaximizeWindow(this);};
             close.Click+=delegate{Close();};
-            var glyph=(System.Windows.Shapes.Path)maximize.Content;
-            var square=glyph.Data;
-            var restore=Geometry.Parse("M5.5 4 Q5.5 2 8 2 H11.5 Q14 2 14 4.5 V8 Q14 10.5 12 10.5 M4.5 5.5 H8 Q10.5 5.5 10.5 8 V11.5 Q10.5 14 8 14 H4.5 Q2 14 2 11.5 V8 Q2 5.5 4.5 5.5 Z");
             Action fit=delegate{
                 var source=PresentationSource.FromVisual(this) as HwndSource;
                 if(source!=null && IsVisible && WindowState!=WindowState.Minimized)LensWindow.FitWindowFrame(this,root,source);
             };
             StateChanged+=delegate{
+                if(WindowState==WindowState.Minimized)StopPageMotion();
                 bool full=WindowState==WindowState.Maximized;
-                glyph.Data=full?restore:square;
                 maximize.ToolTip=full?"向下还原":"最大化";
                 System.Windows.Automation.AutomationProperties.SetName(maximize,(string)maximize.ToolTip);
                 fit();
@@ -115,38 +119,133 @@ namespace Pisces
                 tab.Style=(Style)theme["ChartChoice"];tab.GroupName="AboutPages";tab.FontSize=13;
                 tabs.Children.Add(tab);
             }
-            var strip=new Border {Child=tabs,Padding=new Thickness(3),CornerRadius=new CornerRadius(owner is LensWindow && ((LensWindow)owner).RhineActive?0:12),Background=new SolidColorBrush(Color.FromArgb(125,255,255,255))};
+            bool rhine=theme.Contains("RhineTabFace");
+            if(rhine)tabMotion=new LensWindow.RhineTabStrip(this,tabs);
+            var strip=new Border {Child=tabs,Padding=new Thickness(3),CornerRadius=new CornerRadius(rhine?0:12),Background=new SolidColorBrush(Color.FromArgb(125,255,255,255))};
             DockPanel.SetDock(strip,Dock.Left);header.Children.Add(strip);
             header.Children.Add(new TextBox {Text="作者  ykz-ykz",Style=(Style)theme["RecordText"],FontSize=12,Foreground=(Brush)theme["Muted"],VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right});
-            var card=new Border {Style=(Style)theme["Card"],Padding=new Thickness(18,14,9,14),Margin=new Thickness(17,0,17,17),Child=article,MaxWidth=820};
+            article=acknowledgements=CreateArticle();
+            pages.Children.Add(article);
+            var card=new Border {Style=(Style)theme["Card"],Padding=new Thickness(18,14,9,14),Margin=new Thickness(17,0,17,17),Child=pages,MaxWidth=820};
             Grid.SetRow(card,2);root.Children.Add(card);
-            article.FocusVisualStyle=null;
-            // WPF's vertical Track uses half this value as its minimum thumb height.
-            article.Resources[SystemParameters.VerticalScrollBarButtonHeightKey]=44.0;
-            article.Loaded+=delegate {
-                var host=article.Template.FindName("PART_ContentHost",article) as ScrollViewer;
-                if(host!=null && host.Tag==null){host.Tag=new ReaderScroll(host);}
+            ContentRendered+=delegate{
+                if(presented)return;
+                presented=true;
+                if(tabMotion==null || !LensWindow.WorkspaceMotion)return;
+                // Unpack the bundled notices only once, after this dialog is on
+                // screen. Keep file access and first layout off the click path.
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(delegate{
+                    if(IsVisible && WindowState!=WindowState.Minimized && legal==null)PrepareLicenses();
+                }));
             };
+            pages.SizeChanged+=delegate{EndReveal();};
+            IsVisibleChanged+=delegate{if(!IsVisible)StopPageMotion();};
             foreach(var doc in new[]{credits,licenses}){doc.PagePadding=new Thickness(1,0,4,0);doc.FontFamily=FontFamily;doc.TextAlignment=TextAlignment.Left;}
             AddCredits();
             names.Checked+=delegate {SetPage(credits);};
-            terms.Checked+=delegate {if(licenses.Blocks.Count==0)AddLicenses();SetPage(licenses);};
+            terms.Checked+=delegate {PrepareLicenses();SetPage(licenses);};
             names.IsChecked=true;
             PreviewKeyDown+=delegate(object sender,KeyEventArgs e){if(e.Key==Key.Escape){e.Handled=true;Close();}};
         }
-        Button Caption(string label,string path,string style="CaptionAction")
+        static RichTextBox CreateArticle()
+        {
+            var box=new RichTextBox {IsReadOnly=true,IsDocumentEnabled=true,IsReadOnlyCaretVisible=false,
+                Background=Brushes.Transparent,BorderThickness=new Thickness(),Padding=new Thickness(),
+                VerticalScrollBarVisibility=ScrollBarVisibility.Auto,FocusVisualStyle=null};
+            // WPF's vertical Track uses half this value as its minimum thumb height.
+            box.Resources[SystemParameters.VerticalScrollBarButtonHeightKey]=44.0;
+            box.Loaded+=delegate {
+                var host=box.Template.FindName("PART_ContentHost",box) as ScrollViewer;
+                if(host!=null && host.Tag==null)host.Tag=new ReaderScroll(host);
+            };
+            return box;
+        }
+        internal void CloseForThemeChange()
+        {
+            changingTheme=true;
+            try {Close();} finally {changingTheme=false;}
+        }
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            base.OnClosing(e);
+            if(!e.Cancel && !changingTheme)UiSound.Cue(this,"close");
+        }
+        Button Caption(string label,string template,string style="CaptionAction")
         {
             var button=new Button {Style=(Style)FindResource(style),ToolTip=label,
-                Content=new System.Windows.Shapes.Path {Style=(Style)FindResource("CaptionStroke"),Data=Geometry.Parse(path)}};
+                ContentTemplate=(DataTemplate)FindResource(template)};
             System.Windows.Automation.AutomationProperties.SetName(button,label);
             return button;
         }
+        void PrepareLicenses()
+        {
+            if(licenses.Blocks.Count==0)AddLicenses();
+            if(tabMotion==null || legal!=null)return;
+            legal=CreateArticle();
+            legal.Visibility=Visibility.Hidden;
+            legal.IsHitTestVisible=false;
+            legal.Document=licenses;
+            pages.Children.Add(legal);
+        }
         void SetPage(FlowDocument page)
         {
-            article.Document=page;article.ScrollToHome();
-            if(IsLoaded && LensWindow.WorkspaceMotion)
-                article.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(.7,1,TimeSpan.FromMilliseconds(170))
-                    {FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
+            if(tabMotion==null){
+                if(presented)UiSound.SelectTab(this,(FrameworkElement)names.Parent);
+                article.Document=page;article.ScrollToHome();
+                article.BeginAnimation(OpacityProperty,IsLoaded && LensWindow.WorkspaceMotion?
+                    new DoubleAnimation(.7,1,TimeSpan.FromMilliseconds(170)){FillBehavior=FillBehavior.Stop}:null);
+                return;
+            }
+            var previous=article;
+            article=page==credits?acknowledgements:legal;
+            if(article.Document!=page)article.Document=page;
+            if(previous==article)return;
+            bool reverse=reveal!=null;
+            double h=pages.ActualHeight,w=pages.ActualWidth;
+            const double feather=19;
+            double from=reverse?reveal.Y:previous==legal?h+feather:-feather;
+            double to=article==legal?h+feather:-feather;
+            article.Visibility=Visibility.Visible;
+            previous.IsHitTestVisible=false;
+            article.IsHitTestVisible=true;
+            if(!reverse)article.ScrollToHome();
+            if(!presented || !IsVisible || !LensWindow.WorkspaceMotion || WindowState==WindowState.Minimized ||
+               h<1 || w<1 || Math.Abs(from-to)<.5){
+                if(!presented)tabMotion.Stop();
+                EndReveal();return;
+            }
+            // A common moving seam exposes one live document while retiring the
+            // other. The scroll offset and text layout survive a rapid reversal.
+            if(reverse)reveal.BeginAnimation(TranslateTransform.YProperty,null);
+            var sweep=reveal=new TranslateTransform(0,from);
+            // Clip also limits hyperlink hit testing. The soft edge keeps partial
+            // lines of type from colliding even when the two scroll positions differ.
+            acknowledgements.Clip=new RectangleGeometry(new Rect(0,0,w,h+feather),0,0,sweep);
+            legal.Clip=new RectangleGeometry(new Rect(0,-h-feather,w,h+feather),0,0,sweep);
+            acknowledgements.OpacityMask=PageEdge(sweep,feather);
+            legal.OpacityMask=PageEdge(sweep,-feather);
+            var motion=new DoubleAnimation(from,to,TimeSpan.FromMilliseconds(114+158*Math.Abs(to-from)/(h+2*feather))){
+                EasingFunction=new SineEase{EasingMode=EasingMode.EaseOut}};
+            motion.Completed+=delegate{if(reveal==sweep)EndReveal();};
+            sweep.BeginAnimation(TranslateTransform.YProperty,motion);
+        }
+        static Brush PageEdge(TranslateTransform sweep,double depth)
+        {
+            return new LinearGradientBrush(Colors.Transparent,Colors.White,new Point(),new Point(0,depth)){
+                MappingMode=BrushMappingMode.Absolute,Transform=sweep};
+        }
+        void EndReveal()
+        {
+            if(legal==null)return;
+            if(reveal!=null){reveal.BeginAnimation(TranslateTransform.YProperty,null);reveal=null;}
+            acknowledgements.Clip=legal.Clip=null;
+            acknowledgements.OpacityMask=legal.OpacityMask=null;
+            (article==legal?acknowledgements:legal).Visibility=Visibility.Collapsed;
+        }
+        internal void StopPageMotion()
+        {
+            if(tabMotion!=null)tabMotion.Stop();
+            EndReveal();
         }
         static string ReadResource(string name)
         {
@@ -185,7 +284,7 @@ namespace Pisces
             AddZipTerms("Pisces.IPA","cmu-ipa-license.txt","cmudict-ipa");
             AddZipTerms("Pisces.IPA","cmu-license.txt","CMUdict");
             AddZipTerms("Pisces.Morph.Gloss","ECDICT-LICENSE.txt","ECDICT");
-            Heading(licenses,"Html Agility Pack · GitHub 发布说明解析");
+            Heading(licenses,"Html Agility Pack · 剪贴板与发布说明解析");
             Paragraph(licenses).Inlines.Add(ReadResource("Pisces.HtmlParser.License").Trim());
         }
         void AddZipTerms(string resource,string file,string name)

@@ -52,6 +52,7 @@ namespace Pisces
             bool useCloud=cloud;
             string host=speechHost,key=speechKey,voice=englishVoice;
             var mode=wordSpeech;
+            using(UiSound.Quiet())
             using(var operation=new CancellationTokenSource())
             {
                 active=operation;Current=reading;owner=source;

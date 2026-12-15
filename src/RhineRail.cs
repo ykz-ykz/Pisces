@@ -229,9 +229,8 @@ namespace Pisces
             if(glass)foreach(var sheet in railGlass)sheet.Load();
             bool run=visible && WorkspaceMotion;
             SetGlassFlow(glass && run);
-            int selected=Math.Max(0,Array.IndexOf(navigationOrder,navCurrent));
             bool wide=run && R<Border>("RailMarker").Visibility==Visibility.Visible;
-            for(int i=0;i<rhineTabs.Length;i++)rhineTabs[i].Fibres.Run(wide && selected==i);
+            railFibres.Run(wide);
         }
         void DriftSlides(int direction)
         {
@@ -241,8 +240,8 @@ namespace Pisces
         // Mask by printed character cells. Text stays at its final hinting size even during travel.
         void PrintRail(LabTab tab,int glyphs)
         {
-            RhineScope.Exposure(tab.Caption,0,0,75,0,110,1,137,.50,179,1);
-            RhineScope.Exposure(tab.Legend,0,0,222,0,269,.9,289,.71,386,1);
+            RhineScope.Exposure(tab.Caption,0,0,31,0,89,1,121,.69,167,1);
+            RhineScope.Exposure(tab.Legend,0,0,135,0,213,.9,239,.78,305,1);
             var order=RhineOrder(glyphs);
             var slots=new GeometryGroup{FillRule=FillRule.Nonzero};
             for(int i=0;i<glyphs;i++){
@@ -252,8 +251,8 @@ namespace Pisces
                 var roll=new RectAnimationUsingKeyFrames{FillBehavior=FillBehavior.Stop};
                 var entry=new Rect(x,rhineRandom.Next(2)==0?0:80,w,0);
                 roll.KeyFrames.Add(new LinearRectKeyFrame(entry,TimeSpan.Zero));
-                roll.KeyFrames.Add(new LinearRectKeyFrame(entry,TimeSpan.FromMilliseconds(80+order[i]*37)));
-                roll.KeyFrames.Add(new SplineRectKeyFrame(cell.Rect,TimeSpan.FromMilliseconds(252+order[i]*37),new KeySpline(.17,.75,.18,1)));
+                roll.KeyFrames.Add(new LinearRectKeyFrame(entry,TimeSpan.FromMilliseconds(36+order[i]*26)));
+                roll.KeyFrames.Add(new SplineRectKeyFrame(cell.Rect,TimeSpan.FromMilliseconds(205+order[i]*26),new KeySpline(.22,.63,.27,1)));
                 cell.BeginAnimation(RectangleGeometry.RectProperty,roll);
             }
             tab.Code.Clip=slots;

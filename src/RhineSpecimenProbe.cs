@@ -12,6 +12,7 @@ namespace Pisces
         static readonly Drawing Optics=MakeOptics();
         readonly MatrixTransform transform=new MatrixTransform();
         double targetX,targetY,targetWeight,dx,dy,time;
+        double velocityX,velocityY,velocityWeight;
         internal double Weight {get;private set;}
         internal double X {get;private set;}
         internal double Y {get;private set;}
@@ -28,21 +29,43 @@ namespace Pisces
             double scale=radius>137 ? 137/radius : 1;
             targetX=center+x*scale;
             targetY=center+y*scale;
-            if(Weight==0){X=targetX;Y=targetY;}
+            if(Weight==0){X=targetX;Y=targetY;velocityX=velocityY=0;}
         }
         internal void Leave(){targetWeight=0;}
-        internal void Reset(){targetWeight=Weight=dx=dy=0;}
+        internal void Reset(){targetWeight=Weight=dx=dy=velocityX=velocityY=velocityWeight=0;}
+
+        // Analytic critically damped motion. Keep velocity across retargets, even
+        // when the mouse reverses between two tissue frames.
+        static double Follow(double value,double target,ref double velocity,double rate,double dt)
+        {
+            double offset=value-target, drift=(velocity+rate*offset)*dt;
+            double decay=Math.Exp(-rate*dt);
+            velocity=(velocity-rate*drift)*decay;
+            return target+(offset+drift)*decay;
+        }
 
         internal void Step(double dt)
         {
-            double blend=1-Math.Exp(-dt*20);
-            double response=1-Math.Exp(-dt*(targetWeight>Weight?13:8));
-            Weight+=(targetWeight-Weight)*response;
+            double rate=targetWeight>Weight?23:8.5;
+            Weight=Follow(Weight,targetWeight,ref velocityWeight,rate,dt);
             if(Weight<.001 && targetWeight==0){Reset();return;}
-            X+=(targetX-X)*blend;
-            Y+=(targetY-Y)*blend;
-            dx=Math.Max(-4,Math.Min(4,(targetX-X)*.12));
-            dy=Math.Max(-4,Math.Min(4,(targetY-Y)*.12));
+            if(targetWeight>0){
+                X=Follow(X,targetX,ref velocityX,26,dt);
+                Y=Follow(Y,targetY,ref velocityY,26,dt);
+            }else{
+                // Coast a little instead of racing toward the last rim sample.
+                double drag=Math.Exp(-24*dt);
+                X+=velocityX*(1-drag)/24;
+                Y+=velocityY*(1-drag)/24;
+                velocityX*=drag;velocityY*=drag;
+            }
+            // Let the fibres and the optical tick relax together after a stop,
+            // including a stop inside the specimen where Weight stays at one.
+            double sx=4*Math.Tanh(velocityX/900),sy=4*Math.Tanh(velocityY/900);
+            bool relaxing=sx*sx+sy*sy<dx*dx+dy*dy && sx*dx+sy*dy>=0;
+            double blend=1-Math.Exp(-dt*(relaxing?6.5:26));
+            dx+=(sx-dx)*blend;
+            dy+=(sy-dy)*blend;
             time+=dt;
         }
 

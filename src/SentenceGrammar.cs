@@ -279,7 +279,7 @@ namespace Pisces
         {
             var protocol = ThinkingMode.Protocol(profile.IsGoogle, profile.BaseUrl, profile.Model);
             if (protocol == ThinkingProtocol.TranslationOnly) throw new InvalidOperationException("当前模型只支持翻译，请切换到通用模型。");
-            bool deepSeek=String.Equals(profile.Model,"deepseek-v4.1-flash",StringComparison.OrdinalIgnoreCase) ||
+            bool deepSeek=ThinkingMode.IsV41Flash(profile.Model) ||
                 String.Equals(profile.Model,"deepseek-flash",StringComparison.OrdinalIgnoreCase) ||
                 profile.Model.StartsWith("deepseek-v4-",StringComparison.OrdinalIgnoreCase);
             string effort = profile.IsGoogle ? "low" : protocol == ThinkingProtocol.Effort && !deepSeek ? "default" : "none";

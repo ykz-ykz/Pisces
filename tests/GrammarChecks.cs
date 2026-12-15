@@ -27,6 +27,7 @@ static class GrammarChecks
     static void Run(string path)
     {
         var app = Assembly.LoadFrom(path);
+        CheckFlashSnapshots(app);
         create = app.GetType("Pisces.GrammarInput",true).GetMethod("Create",Members);
         var analysis = app.GetType("Pisces.GrammarAnalysis",true);
         parse = analysis.GetMethod("Parse",Members);
@@ -309,6 +310,32 @@ static class GrammarChecks
     {
         return String.Join(",",((IEnumerable)Field(result,field)).Cast<object>()
             .Select(span=>Field(span,"First")+"-"+Field(span,"Last")+":"+Field(span,"Kind")));
+    }
+
+    static void CheckFlashSnapshots(Assembly app)
+    {
+        var type=app.GetType("Pisces.ApiProfile",true);
+        var mode=app.GetType("Pisces.ThinkingMode",true);
+        var profile=Activator.CreateInstance(type);
+        type.GetProperty("BaseUrl").SetValue(profile,"https://dashscope.aliyuncs.com/compatible-mode/v1",null);
+        const string id="deepseek-v4.1-flash";
+        foreach(string model in new[]{id,id+"-1017",id+"-1214"})
+        {
+            type.GetProperty("Model").SetValue(profile,model,null);
+            type.GetProperty("ThinkingByModel").SetValue(profile,
+                new System.Collections.Generic.Dictionary<string,string>{{model,"low"}},null);
+            var payload=new System.Collections.Generic.Dictionary<string,object>();
+            var level=mode.GetMethod("TranslationOverride",Members).Invoke(null,new[]{profile});
+            mode.GetMethod("Apply",Members).Invoke(null,new[]{profile,payload,level});
+            Check(model+" translates without thinking and retains saved preferences",
+                (string)level=="none" && !(bool)payload["enable_thinking"] && !payload.ContainsKey("reasoning_effort") &&
+                (string)type.GetMethod("ModeFor").Invoke(profile,new[]{model})=="low");
+        }
+        type.GetProperty("BaseUrl").SetValue(profile,"https://api.deepseek.com",null);
+        Check("other endpoints keep their own translation settings",
+            mode.GetMethod("TranslationOverride",Members).Invoke(null,new[]{profile})==null);
+        foreach(string suffix in new[]{"-latest","-1214-test","-12ab","-123"})
+            Check("reject unrelated suffix "+suffix,!(bool)mode.GetMethod("IsV41Flash",Members).Invoke(null,new[]{id+suffix}));
     }
 
     static void Check(string label,bool passed)

@@ -73,78 +73,122 @@ namespace Pisces
                 catch (InvalidOperationException) { }
                 catch (COMException) { }
             }
-            if(result==null && !password && Native.GetForegroundWindow()==window)
+            if(result==null && !password && Native.GetForegroundWindow()==window && IsChromium(window))
                 result=ReadRendererSelection(automation,walker,window,false,checkedDocuments);
             return password || Native.GetForegroundWindow()!=window ? null : result;
+        }
+        // UIA can expose the host pane before the document on the first request.
+        // Wait only for providers that cannot answer yet. A real caret or
+        // a readable document with no selection follows the usual empty path.
+        static readonly int[] DocumentWaitMs={24,48,90,150,220,260};
+        const int DocumentRole=50030, PaneRole=50033, EditRole=50004;
+        const int DocumentTimeoutMs=900;
+        static bool IsChromium(IntPtr window)
+        {
+            return CopySelection.ClassName(window).StartsWith("Chrome_WidgetWin_",StringComparison.Ordinal);
         }
         internal static Reading ReadForHotkey(IntPtr window, Point cursor, bool expandWords,CancellationToken token,
             bool ctrlCReserved=false,bool ctrlInsertReserved=false)
         {
-            if (window==IntPtr.Zero || Native.GetForegroundWindow()!=window) return null;
+            if (window==IntPtr.Zero || token.IsCancellationRequested || Native.GetForegroundWindow()!=window) return null;
+            var nativeFocus=CopySelection.FocusIn(window);
             IUIAutomation automation = new CUIAutomation8();
             var walker = automation.RawViewWalker;
             bool password=false;
             Reading result=null;
             var checkedDocuments = new HashSet<IntPtr>();
-            bool focusedEditor=false;
-            IUIAutomationElement focus=null;
-            try
+            IUIAutomationElement originalFocus=null;
+            bool webHost=IsChromium(window);
+            int started=Environment.TickCount;
+            bool copied=false;
+            for(int attempt=0;;attempt++)
             {
-                focus=automation.GetFocusedElement();
-                const int editControlType = 50004;
-                focusedEditor=focus!=null && focus.CurrentControlType==editControlType;
-                result=Search(focus,walker,window,expandWords,checkedDocuments,out password);
-            }
-            catch (InvalidOperationException) { }
-            catch (COMException) { }
-            if(result==null && !password && !focusedEditor)
-            {
-                Reading officeSelection;
-                if(OfficeSelection.TryRead(window,cursor,expandWords,token,out officeSelection))return officeSelection;
-            }
-            if(result==null && !password && Native.GetForegroundWindow()==window && Native.GetAncestor(Native.WindowFromPoint(cursor),2)==window)
-            {
-                try { result=Search(automation.ElementFromPoint(new tagPOINT { x=cursor.X, y=cursor.Y }),walker,window,expandWords,checkedDocuments,out password); }
-                catch (InvalidOperationException) { }
-                catch (COMException) { }
-            }
-            if(result==null && !password && !focusedEditor && Native.GetForegroundWindow()==window)
-                result=ReadRendererSelection(automation,walker,window,expandWords,checkedDocuments);
-            if(result==null && !password && !token.IsCancellationRequested && Native.GetForegroundWindow()==window)
-            {
+                bool waiting=attempt!=0;
+                if(token.IsCancellationRequested || Native.GetForegroundWindow()!=window ||
+                    (waiting && CopySelection.FocusIn(window)!=nativeFocus))return null;
+                checkedDocuments.Clear();
+                int role=0;
                 try
                 {
-                    bool terminal=false;
-                    var node=focus;
-                    for(int i=0;i<40 && node!=null;i++,node=walker.GetParentElement(node))
-                    {
-                        if(node.CurrentIsPassword!=0)return null;
-                        var hwnd=node.CurrentNativeWindowHandle;
-                        if(hwnd!=IntPtr.Zero && Native.GetAncestor(hwnd,2)!=window)return null;
-                        terminal|=CopySelection.TerminalClass(node.CurrentClassName) || CopySelection.TerminalClass(node.CurrentAutomationId);
-                        if(hwnd==window)break;
-                    }
-                    Func<bool> sameControl=delegate {
-                        var now=automation.GetFocusedElement();
-                        return now==null ? focus==null :
-                            focus!=null && now.CurrentIsPassword==0 && automation.CompareElements(focus,now)!=0;
-                    };
-                    result=CopySelection.Read(window,cursor,token,sameControl,terminal,ctrlCReserved,ctrlInsertReserved);
+                    var focus=automation.GetFocusedElement();
+                    if(!waiting)originalFocus=focus;
+                    if(focus!=null)role=focus.CurrentControlType;
+                    if(waiting && role==EditRole && (originalFocus==null ||
+                        automation.CompareElements(originalFocus,focus)==0))return null;
+                    result=Search(focus,walker,window,expandWords,checkedDocuments,out password);
                 }
-                catch(COMException) { }
+                catch (InvalidOperationException) { }
+                catch (COMException) { }
+                if(result==null && !password && role!=EditRole && !waiting)
+                {
+                    Reading officeSelection;
+                    if(OfficeSelection.TryRead(window,cursor,expandWords,token,out officeSelection))return officeSelection;
+                }
+                if(result==null && !password && Native.GetForegroundWindow()==window && Native.GetAncestor(Native.WindowFromPoint(cursor),2)==window)
+                {
+                    try { result=Search(automation.ElementFromPoint(new tagPOINT { x=cursor.X, y=cursor.Y }),walker,window,expandWords,checkedDocuments,out password); }
+                    catch (InvalidOperationException) { }
+                    catch (COMException) { }
+                }
+                if(result==null && !password && role!=EditRole && webHost && Native.GetForegroundWindow()==window)
+                    result=ReadRendererSelection(automation,walker,window,expandWords,checkedDocuments);
+                if(password || token.IsCancellationRequested || Native.GetForegroundWindow()!=window ||
+                    (nativeFocus!=IntPtr.Zero && CopySelection.FocusIn(window)!=nativeFocus))return null;
+                if(result!=null)break;
+                bool pending=nativeFocus!=IntPtr.Zero && checkedDocuments.Count==0;
+                int remaining=DocumentTimeoutMs-(Environment.TickCount-started);
+                bool retry=pending && attempt<DocumentWaitMs.Length && remaining>0;
+                // Web renderers frequently switch from the host to a document while
+                // copying. Wait for them first. Native copy-only apps stay on their
+                // fast path, with a read-only recheck if that single copy fails.
+                if(!copied && (!retry || !webHost || role==EditRole))
+                {
+                    result=TryCopy(automation,walker,originalFocus,window,cursor,token,ctrlCReserved,ctrlInsertReserved);
+                    copied=true;
+                    if(result!=null || !pending)break;
+                    // The document may have appeared during the guarded copy.
+                    // Give it one last read, without another wait or keystroke.
+                    if(!retry)continue;
+                    remaining=DocumentTimeoutMs-(Environment.TickCount-started);
+                }
+                if(!retry || token.IsCancellationRequested)break;
+                if(remaining>0 && token.WaitHandle.WaitOne(Math.Min(remaining,DocumentWaitMs[attempt])))return null;
             }
-            if(password || result==null || Native.GetForegroundWindow()!=window) return null;
+            if(result==null || token.IsCancellationRequested || Native.GetForegroundWindow()!=window ||
+                (nativeFocus!=IntPtr.Zero && CopySelection.FocusIn(window)!=nativeFocus))return null;
             result.SourceWindow=window;
             if(!result.Anchor.HasValue)result.Anchor=cursor;
             return result;
+        }
+        static Reading TryCopy(IUIAutomation automation,IUIAutomationTreeWalker walker,IUIAutomationElement focus,
+            IntPtr window,Point cursor,CancellationToken token,bool ctrlCReserved,bool ctrlInsertReserved)
+        {
+            try
+            {
+                bool terminal=false;
+                var node=focus;
+                for(int i=0;i<40 && node!=null;i++,node=walker.GetParentElement(node))
+                {
+                    if(node.CurrentIsPassword!=0)return null;
+                    var hwnd=node.CurrentNativeWindowHandle;
+                    if(hwnd!=IntPtr.Zero && Native.GetAncestor(hwnd,2)!=window)return null;
+                    terminal|=CopySelection.TerminalClass(node.CurrentClassName) || CopySelection.TerminalClass(node.CurrentAutomationId);
+                    if(hwnd==window)break;
+                }
+                Func<bool> sameControl=delegate {
+                    var now=automation.GetFocusedElement();
+                    return now==null ? focus==null :
+                        focus!=null && now.CurrentIsPassword==0 && automation.CompareElements(focus,now)!=0;
+                };
+                return CopySelection.Read(window,cursor,token,sameControl,terminal,ctrlCReserved,ctrlInsertReserved);
+            }
+            catch(COMException) { return null; }
         }
 
         // The player and the comments can have separate renderer windows. Keyboard focus may stay in the player.
         static Reading ReadRendererSelection(IUIAutomation automation,IUIAutomationTreeWalker walker,IntPtr window,bool expandWords,HashSet<IntPtr> checkedDocuments)
         {
             var className=new StringBuilder(128);
-            Native.GetClassName(window,className,className.Capacity);
-            if(!className.ToString().StartsWith("Chrome_WidgetWin_",StringComparison.Ordinal)) return null;
             var renderers=new List<IntPtr>();
             Native.EnumChildWindows(window,delegate(IntPtr child,IntPtr unused) {
                 if(!checkedDocuments.Contains(child) && Native.IsWindowVisible(child))
@@ -161,7 +205,16 @@ namespace Pisces
                 try
                 {
                     bool password;
-                    var result=Search(automation.ElementFromHandle(renderer),walker,window,expandWords,checkedDocuments,out password);
+                    var host=automation.ElementFromHandle(renderer);
+                    // In Electron the focused toolbar button can be outside the
+                    // document. The renderer HWND exposes a pane and its raw child
+                    // supplies TextPattern. Never walk the full page tree.
+                    if(host!=null && host.CurrentControlType==PaneRole && host.CurrentIsPassword==0)
+                    {
+                        var child=walker.GetFirstChildElement(host);
+                        if(child!=null && child.CurrentControlType==DocumentRole)host=child;
+                    }
+                    var result=Search(host,walker,window,expandWords,checkedDocuments,out password);
                     if(result==null || password) continue;
                     if(found!=null) return null;
                     found=result;
@@ -199,13 +252,23 @@ namespace Pisces
                     var text = node.GetCurrentPattern(textPatternId) as IUIAutomationTextPattern;
                     if (text==null) continue;
                     var ranges = text.GetSelection();
-                    checkedDocuments.Add(node.CurrentNativeWindowHandle);
                     int count=ranges==null ? 0 : ranges.Length;
+                    if(count==0 && ranges!=null)
+                    {
+                        // Chromium can advertise TextPattern while DocumentRange
+                        // still reports UIA_E_ELEMENTNOTAVAILABLE. Check endpoints
+                        // without retrieving any unselected document contents.
+                        var body=text.DocumentRange;
+                        if(body!=null && body.CompareEndpoints(TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start,
+                            body,TextPatternRangeEndpoint.TextPatternRangeEndpoint_End)<0)
+                            checkedDocuments.Add(node.CurrentNativeWindowHandle);
+                    }
                     for (int i=0;i<count;i++)
                     {
                         var range=ranges.GetElement(i);
                         if(range==null) continue;
                         string selected = range.GetText(MaxSelection + 1);
+                        checkedDocuments.Add(node.CurrentNativeWindowHandle);
                         if (String.IsNullOrWhiteSpace(selected)) continue;
                         if(bare!=null && bare.Selection!=selected) continue;
                         if (selected.Length > MaxSelection) throw new ArgumentException("选区超过 4096 字符，请缩小选区。");

@@ -46,6 +46,8 @@ namespace Pisces
                 Part<RadioButton>("Tab"+section).Checked+=delegate {ShowSection(section);};
             }
             Part<RadioButton>("TabModels").IsChecked=true;
+            UiSound.Watch(this);
+            WireRhineTabs();
             foreach(var name in new[]{"Home","Reader","StudyPanel","RecentPanel","UsagePanel","SettingsPanel"})
                 Part<Grid>(name).IsVisibleChanged+=delegate {UpdateWorkspace();};
             SizeChanged+=delegate {FitWorkspace(ActualWidth);};
@@ -63,7 +65,44 @@ namespace Pisces
                 WirePicker(Part<ComboBox>(name));
             foreach(var name in SettingSwitches)
                 WireSwitch(Part<CheckBox>(name));
+            WireUiSoundSettings();
             WireDisclosures();
+        }
+
+        void WireUiSoundSettings()
+        {
+            UiSound.Configure(preferences.UiSounds,preferences.UiSoundVolume);
+            var toggle=Part<CheckBox>("UiSounds");
+            var volume=Part<Slider>("UiSoundVolume");
+            var sample=Part<Button>("PreviewUiSound");
+            sample.Click+=delegate {UiSound.Preview();};
+            toggle.Checked+=delegate {ApplyUiSoundPreview();};
+            toggle.Unchecked+=delegate {ApplyUiSoundPreview();};
+            volume.ValueChanged+=delegate {ApplyUiSoundPreview();};
+            // A drag can produce dozens of value changes. Sample once on release.
+            volume.AddHandler(Thumb.DragCompletedEvent,new DragCompletedEventHandler(delegate(object sender,DragCompletedEventArgs e){
+                if(!e.Canceled && volume.IsVisible && sample.IsEnabled && e.HorizontalChange!=0)UiSound.PreviewLevel();
+            }),true);
+        }
+
+        void LoadUiSoundFields()
+        {
+            Part<CheckBox>("UiSounds").IsChecked=preferences.UiSounds;
+            Part<Slider>("UiSoundVolume").Value=preferences.UiSoundVolume;
+        }
+
+        void StoreUiSoundFields(Preferences target)
+        {
+            target.UiSounds=Part<CheckBox>("UiSounds").IsChecked==true;
+            target.UiSoundVolume=(int)Math.Round(Part<Slider>("UiSoundVolume").Value);
+        }
+
+        void ApplyUiSoundPreview()
+        {
+            if(!editing || draft==null || Part<Grid>("SettingsPanel").Visibility!=Visibility.Visible)return;
+            StoreUiSoundFields(draft);
+            Part<Button>("PreviewUiSound").IsEnabled=draft.UiSounds && draft.UiSoundVolume>0;
+            UiSound.Configure(draft.UiSounds,draft.UiSoundVolume);
         }
 
         static void RevealWorkspace(FrameworkElement page,double x,double y)
@@ -76,10 +115,13 @@ namespace Pisces
             page.BeginAnimation(OpacityProperty,Transition(.72,1,200));
         }
 
-        static readonly string[] SettingSwitches={"MergeShortcuts","ExpandWords","ShowTokenUsage","DesktopMotion","DesktopGlass","AutoStart","RhineTheme"};
+        static readonly string[] SettingSwitches={"MergeShortcuts","ExpandWords","ShowTokenUsage","DesktopMotion","DesktopGlass","AutoStart","RhineTheme","UiSounds"};
 
         void RefreshRhineControls()
         {
+            ResetRhineTabs();
+            if(!RhineActive && Part<Grid>("SectionRail").IsVisible)
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>PlaceSectionMark(false)));
             view.Resources["RhineControlsMotion"]=WorkspaceMotion;
             // Replacing a style on a visible switch does not raise Loaded or Checked.
             foreach(string name in SettingSwitches)PositionSwitch(Part<CheckBox>(name),false);
@@ -294,6 +336,7 @@ namespace Pisces
                 RecentOpen || (destination=="Reader" && reading!=workbenchReading)?"OpenRecent":"NavHome";
             if(currentPage==page && navCurrent==active)return;
 
+            if(currentPage!=null && active!=navCurrent && boot==null)UiSound.Gesture(this,"nav");
             int direction=Math.Sign(Array.IndexOf(navigationOrder,active)-Array.IndexOf(navigationOrder,navCurrent));
             bool animate=currentPage!=null && IsLoaded && WorkspaceMotion && WindowState!=WindowState.Minimized;
             foreach(var name in navigationOrder)
@@ -382,7 +425,7 @@ namespace Pisces
             if(rhineScope!=null)rhineScope.RefreshFlow();
             if(rhinePlan!=null)rhinePlan.RefreshFlow();
             RefreshRailFlow();
-            if(!WorkspaceMotion)StopRhineSections();
+            if(!WorkspaceMotion){StopRhineSections();ResetRhineTabs();}
             view.Resources["RhineControlsMotion"]=WorkspaceMotion;
             view.Resources["AppBackdrop"]=RhineActive ? (preferences.SolidDesktopBackground?RhineArt.Ink("#EEECE7"):rhineDesktop) : preferences.SolidDesktopBackground ? view.Resources["SolidDesktop"] : frostedDesktop;
         }
@@ -396,6 +439,7 @@ namespace Pisces
 
         void PlaceSectionMark(bool animate)
         {
+            if(RhineActive)return;
             var rail=Part<Grid>("SectionRail");
             var tab=Part<RadioButton>("Tab"+settingsSection);
             if(!rail.IsVisible || tab.ActualHeight<=0)return;
@@ -424,6 +468,7 @@ namespace Pisces
         {
             if(!editing)return;
             CloseModelSearch();editing=false;
+            UiSound.Configure(preferences.UiSounds,preferences.UiSoundVolume);
             Part<Grid>("SettingsPanel").Visibility=Visibility.Collapsed;
             UpdateWorkspace();
         }

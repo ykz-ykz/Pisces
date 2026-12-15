@@ -261,7 +261,8 @@ namespace Pisces
             string activity=regenerate?"重新生成":reading.UsageActivity ?? (image?"框选翻译":"划词翻译");
             for(;;)
             {
-                var answer=await ModelApi.Request(input,instruction,schema,profile,token,previous==null?activity:activity+" · 自动重试",false,format).ConfigureAwait(false);
+                var answer=await ModelApi.Request(input,instruction,schema,profile,token,previous==null?activity:activity+" · 自动重试",
+                    false,format,thinkingMode:image ? null : ThinkingMode.TranslationOverride(profile)).ConfigureAwait(false);
                 try { answer.Translation=Translation.Parse(reading,answer.Text); }
                 catch(InvalidOperationException ex)
                 {

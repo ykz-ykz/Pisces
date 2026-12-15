@@ -39,6 +39,12 @@ $rhineAssets = @(
 foreach ($asset in $rhineAssets) {
     $arguments += '/resource:' + (Join-Path $PSScriptRoot "src\Rhine$asset") + ",Pisces.Rhine$asset"
 }
+# Embedded PCM cues are generated offline by tools/sound-design/render.py.
+$audioDir = Join-Path $PSScriptRoot 'src\InterfaceAudio'
+if (!(Test-Path -LiteralPath (Join-Path $audioDir 'boot.wav'))) {throw 'Missing UI audio resources'}
+foreach ($cue in Get-ChildItem -LiteralPath $audioDir -Filter '*.wav' -File | Sort-Object Name) {
+    $arguments += '/resource:' + $cue.FullName + ',Pisces.UIAudio.' + $cue.Name
+}
 $view = Join-Path $PSScriptRoot 'src\Reader.xaml'
 $icon = Join-Path $PSScriptRoot 'src\lens.ico'
 $arguments += '/resource:' + $icon + ',Pisces.S1.ico'

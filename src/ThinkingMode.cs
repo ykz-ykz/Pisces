@@ -7,6 +7,24 @@ namespace Pisces
 
     internal static class ThinkingMode
     {
+        internal static bool IsV41Flash(string model)
+        {
+            const string id="deepseek-v4.1-flash";
+            if(String.Equals(model,id,StringComparison.OrdinalIgnoreCase))return true;
+            if(model==null || model.Length!=id.Length+5 ||
+               !model.StartsWith(id+"-",StringComparison.OrdinalIgnoreCase))return false;
+            for(int i=id.Length+1;i<model.Length;i++)
+                if(model[i]<'0' || model[i]>'9')return false;
+            return true;
+        }
+
+        // Keep the user's per-model reasoning level for follow-ups and other tasks.
+        internal static string TranslationOverride(ApiProfile profile)
+        {
+            return IsV41Flash(profile.Model) &&
+                Protocol(profile.IsGoogle,profile.BaseUrl,profile.Model)==ThinkingProtocol.BailianEffort ? "none" : null;
+        }
+
         internal static ThinkingProtocol Protocol(bool google,string address,string model)
         {
             if(google)return ThinkingProtocol.Gemini;

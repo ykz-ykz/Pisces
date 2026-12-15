@@ -153,7 +153,12 @@ namespace Pisces
             workbenchReading=next;
             CloseWorkbenchGrammar();
             UpdateWorkbench();
-            await SendFor(next,null);
+            bool configured=preferences.Active!=null && preferences.Active.HasCredentials();
+            if(configured)UiSound.Cue(this,"send");
+            var sent=await SendFor(next,null);
+            if(!quitting && IsActive && view!=null && Part<Grid>("Home").IsVisible &&
+                next==workbenchReading && WorkbenchMatchesInput)
+                SoundResponse(sent);
         }
 
         void PasteWorkbench()
@@ -167,6 +172,7 @@ namespace Pisces
                 // Pasting over an existing draft is one reversible edit.
                 input.SelectAll();
                 input.SelectedText=text;
+                UiSound.Cue(this,"paste");
                 input.CaretIndex=text.Length;
                 input.Focus();
             }
@@ -286,7 +292,10 @@ namespace Pisces
                 new CustomPopupPlacement(new Point(target.Width-popup.Width+10,target.Height),PopupPrimaryAxis.Horizontal),
                 new CustomPopupPlacement(new Point(target.Width-popup.Width+10,-popup.Height),PopupPrimaryAxis.Horizontal)
             };
-            trigger.Click+=delegate {menu.IsOpen=!menu.IsOpen;};
+            trigger.Click+=delegate {
+                menu.IsOpen=!menu.IsOpen;
+                UiSound.Cue(this,menu.IsOpen?"open":"close");
+            };
             menu.Opened+=delegate {
                 double start=turn.Angle;
                 turn.Angle=180;

@@ -157,7 +157,9 @@ namespace Pisces
         // handles each region without adding a bottom rule or changing its bounds.
         void InstallStudyTrace(string key,Grid host)
         {
-            var frame=new Grid{IsHitTestVisible=false,Opacity=0,Background=NightOrange};
+            var glow=((LinearGradientBrush)studyInstrument.Resources["Arrival"]).Clone();
+            glow.RelativeTransform=new TranslateTransform();
+            var frame=new Grid{IsHitTestVisible=false,Opacity=0,Background=glow};
             Grid.SetColumnSpan(frame,5);
             Grid.SetRowSpan(frame,5);
             Panel.SetZIndex(frame,-1);
@@ -167,8 +169,18 @@ namespace Pisces
         }
         void TraceStudySection(string name,int delay)
         {
-            if(studyInstrument==null || !WorkspaceMotion)return;
-            RhineScope.Exposure(studyTraces[name],0,0,delay+1,0,delay+65,.085,delay+174,.068,delay+488,0);
+            if(studyInstrument==null || !WorkspaceMotion || !IsVisible || WindowState==WindowState.Minimized)return;
+            var frame=studyTraces[name];
+            // Move the light in brush space. Text, hit targets and the section's
+            // measured size are independent of the sweep and remain selectable.
+            var travel=(TranslateTransform)frame.Background.RelativeTransform;
+            double from=name=="Definition" || name=="Spelling"?.49:-.49;
+            var motion=new DoubleAnimation(from,-from,TimeSpan.FromMilliseconds(375)){
+                BeginTime=TimeSpan.FromMilliseconds(delay),FillBehavior=FillBehavior.Stop,
+                EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}
+            };
+            travel.BeginAnimation(TranslateTransform.XProperty,motion);
+            RhineScope.Exposure(frame,0,frame.Opacity,delay+1,0,delay+85,.085,delay+186,.095,delay+370,0);
         }
         void SignalStudyAction(Button button,int delay)
         {
@@ -180,6 +192,12 @@ namespace Pisces
         void BeginStudyInstruments()
         {
             RefreshStudyFlow();
+            // A quick score or undo can re-use the same section before its
+            // last AI cue ended. Clear the old exposure before the next word.
+            foreach(var layer in studyTraces.Values){
+                layer.BeginAnimation(OpacityProperty,null);
+                layer.Background.RelativeTransform.BeginAnimation(TranslateTransform.XProperty,null);
+            }
             if(!WorkspaceMotion)return;
             if(studyMode==StudyModeKind.Quiz){
                 int delay=115;

@@ -116,7 +116,6 @@ namespace Pisces
             for(int i=0;i<plates.Length;i++){
                 var art=new DrawingGroup();
                 using(var c=art.Open()){
-                    c.DrawRectangle(Brushes.Transparent,null,new Rect(0,0,Width,Height));
                     foreach(var edge in strokes[i]){
                         var a=Position(edge.Key);var b=Position(edge.Value);
                         c.DrawLine(grid,a,b);
@@ -125,7 +124,10 @@ namespace Pisces
                     }
                 }
                 art.Freeze();
-                plates[i]=new Image{Source=new DrawingImage(art),Width=Width,Height=Height,Stretch=Stretch.Fill};
+                var bounds=art.Bounds;
+                plates[i]=new Image{Source=new DrawingImage(art),Width=bounds.Width,Height=bounds.Height,
+                    Stretch=Stretch.Fill,CacheMode=new BitmapCache()};
+                SetLeft(plates[i],bounds.X);SetTop(plates[i],bounds.Y);
                 Children.Add(plates[i]);
             }
             pulses=new[]{
@@ -156,7 +158,7 @@ namespace Pisces
                 return;
             }
             for(int i=0;i<plates.Length;i++){
-                int at=56+i*54;
+                int at=156+i*46;
                 RhineScope.Exposure(plates[i],0,.06,at,.06,at+130,1,at+185,.75,at+275,1);
                 // Delay each frozen plate by its distance from the nucleus. The
                 // compositor changes only the light level, never the geometry.

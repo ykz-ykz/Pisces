@@ -9,46 +9,43 @@ namespace Pisces
 {
     internal sealed partial class LensWindow
     {
-        // Animate only the displacement. New bounds are final before hit testing or text rendering.
-        static void SlideRail(UIElement element,double y,bool animate)
+        // Move from the live position even if the previous command is still in flight.
+        // Use a gentle start: a long trip must not spend half its distance in the
+        // first few busy frames while the incoming workspace is being arranged.
+        static void SlideRail(UIElement element,double y,int duration,double centerCorrection=0)
         {
             var t=element.RenderTransform as TranslateTransform;
             if(t==null || t.IsFrozen){t=new TranslateTransform();element.RenderTransform=t;}
             double old=Canvas.GetTop(element);
-            if(Math.Abs(old-y)<.1)return;
-            var origin=old+t.Y;
+            if(Math.Abs(old-y)<.1 && centerCorrection==0 && WorkspaceMotion)return;
+            double from=old+t.Y+centerCorrection-y;
             Canvas.SetTop(element,y);
-            t.BeginAnimation(TranslateTransform.YProperty,animate && !Double.IsNaN(old)?Transition(origin-y,0,310):null);
+            var slide=duration>0 && Math.Abs(from)>.1 ?
+                new DoubleAnimation(from,0,TimeSpan.FromMilliseconds(duration)){
+                    EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut},FillBehavior=FillBehavior.Stop
+                }:null;
+            t.BeginAnimation(TranslateTransform.YProperty,slide);
         }
-        // Both printed faces share a single carriage. During travel only the ink changes,
-        // leaving the plate opaque at its original dimensions even on an interrupted switch.
-        void MoveSectionPlate(int active,int previous,double left,double top,double width,double height,bool moving,bool compact)
+
+        static void RailInk(UIElement face,bool visible,int duration)
         {
-            var motion=new TranslateTransform();
-            if(moving){
-                var last=rhineTabs[previous].Tile;
-                double start=Canvas.GetTop(last)+last.RenderTransform.Value.OffsetY;
-                if(!Double.IsNaN(start))motion.BeginAnimation(TranslateTransform.YProperty,Transition(start-top,0,310));
-            }
+            double from=face.Opacity,to=visible?1:0;
+            face.Opacity=to;
+            face.BeginAnimation(OpacityProperty,duration>0 && Math.Abs(from-to)>.001 ?
+                new DoubleAnimation(from,to,TimeSpan.FromMilliseconds(duration)){FillBehavior=FillBehavior.Stop} : null);
+        }
+
+        void MoveSectionPlate(int active,double left,double top,double width,double height,int duration,bool compact)
+        {
+            railPlate.Width=width;railPlate.Height=height;
+            railPlate.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+            Canvas.SetLeft(railPlate,left);
+            SlideRail(railPlate,top,duration);
             for(int i=0;i<rhineTabs.Length;i++){
                 var tab=rhineTabs[i];
-                var tile=tab.Tile;
-                tile.Width=width;tile.Height=height;
-                Canvas.SetLeft(tile,left);Canvas.SetTop(tile,top);
-                tile.RenderTransform=motion;
-                Panel.SetZIndex(tile,i==active?3:2);
-                tile.BeginAnimation(OpacityProperty,null);
-                tile.Opacity=i==active && !compact?1:0;
-                tab.Row.BeginAnimation(OpacityProperty,null);
-                tab.Row.Opacity=i==active && !compact?0:1;
-                if(moving && i==previous){
-                    RhineScope.Exposure(tile,0,1,73,1,74,0);
-                    RhineScope.Exposure(tab.Lettering,0,tab.Lettering.Opacity,62,0,74,0);
-                    RhineScope.Exposure(tab.Row,0,0,95,0,190,.85,270,1);
-                }else if(moving && i==active){
-                    RhineScope.Exposure(tile,0,0,65,0,66,1);
-                    tab.Lettering.BeginAnimation(OpacityProperty,null);
-                }else tab.Lettering.BeginAnimation(OpacityProperty,null);
+                bool selected=i==active && !compact;
+                RailInk(tab.Lettering,selected,duration==0?0:113);
+                RailInk(tab.Row,!selected,duration==0?0:selected?90:210);
             }
         }
         void LayoutRhineRail(bool animate)
@@ -78,21 +75,24 @@ namespace Pisces
             Canvas.SetLeft(pin,axis-9);
             pin.Visibility=dash.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
             var old=railCurrent;
-            bool changing=animate && Array.IndexOf(navigationOrder,old)>=0 && old!=navCurrent && WorkspaceMotion;
+            int previous=Array.IndexOf(navigationOrder,old);
+            bool changing=animate && previous>=0 && old!=navCurrent && WorkspaceMotion;
+            int duration=changing && !compact?218+32*Math.Abs(active-previous):0;
             if(old!=navCurrent || !animate)
-                MoveSectionPlate(active,Array.IndexOf(navigationOrder,old),left,start+active*row,tabWidth,tabHeight,changing && !compact,compact);
+                MoveSectionPlate(active,left,start+active*row,tabWidth,tabHeight,duration,compact);
             double y=start;
             for(int i=0;i<rhineTabs.Length;i++){
                 var t=rhineTabs[i];bool selected=i==active;
                 double height=selected?tabHeight:row;
                 var b=t.Button;
                 Canvas.SetLeft(b,left);
+                double centerCorrection=(b.Height-height)*.5;
                 b.Width=tabWidth;b.Height=height;
-                SlideRail(b,y,changing);
+                SlideRail(b,y,duration,centerCorrection);
                 if(selected){
-                    SlideRail(pin,y-Math.Min(start-1,Math.Min(29,w*.1)),changing);
-                    SlideRail(dash,y+height*.24,changing);
-                    if(changing && !compact)DriftSlides(active-Array.IndexOf(navigationOrder,old));
+                    SlideRail(pin,y-Math.Min(start-1,Math.Min(29,w*.1)),duration);
+                    SlideRail(dash,y+height*.24,duration);
+                    if(duration>0)DriftSlides(active-previous);
                 }
                 t.Row.Background=compact && selected?Brushes.Black:Brushes.Transparent;
                 t.Glyph.Stroke=compact && selected?Brushes.White:Brushes.Black;
@@ -108,7 +108,7 @@ namespace Pisces
                     t.Count.Margin=new Thickness(w>240?84:63,0,0,0);
                 }
                 t.Stop.Visibility=compact || selected?Visibility.Collapsed:Visibility.Visible;
-                Canvas.SetLeft(t.Stop,axis-2);SlideRail(t.Stop,y+height/2-2,changing);
+                Canvas.SetLeft(t.Stop,axis-2);SlideRail(t.Stop,y+height/2-2,duration);
                 y+=height;
             }
             railCurrent=navCurrent;
@@ -117,6 +117,10 @@ namespace Pisces
         // One bounded scan for each switch. The idle filaments use their own clock.
         void RhineScan(int direction)
         {
+            if(boot!=null){
+                if(bootPreview && navCurrent!="Config")CloseBoot();
+                else if(BootCoveringDesk)return;
+            }
             if(!WorkspaceMotion || rhineEffects==null || !IsVisible || WindowState==WindowState.Minimized || StudyFocusLayout)return;
             AnimateRhineDetails(direction);
             var beam=R<Grid>("RailBeam");

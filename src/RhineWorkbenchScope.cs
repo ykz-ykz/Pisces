@@ -41,16 +41,19 @@ namespace Pisces
             c.DrawGeometry(null,new Pen(pen,w),fig);
             if(dot>0)c.DrawEllipse(pen,null,Polar(r,to),dot,dot);
         }
-        static Image Plate(Canvas root,Action<DrawingContext> draw)
+        static Image Plate(Canvas root,Action<DrawingContext> draw,bool cache=true)
         {
             var group=new DrawingGroup();
-            using(var c=group.Open()){
-                c.DrawRectangle(Brushes.Transparent,null,new Rect(0,0,520,540));
-                draw(c);
-            }
+            using(var c=group.Open())draw(c);
             group.Freeze();
-            var layer=new Image {Source=new DrawingImage(group),Width=520,Height=540,
-                RenderTransformOrigin=new Point(.5,Y/540),Stretch=Stretch.Fill};
+            // Keep the pivot in specimen space, but blend only the ink. In
+            // particular the expanding pulse used to scale a full transparent plate.
+            var bounds=group.Bounds;
+            var layer=new Image {Source=new DrawingImage(group),Width=bounds.Width,Height=bounds.Height,
+                RenderTransformOrigin=new Point((X-bounds.X)/bounds.Width,(Y-bounds.Y)/bounds.Height),
+                Stretch=Stretch.Fill};
+            if(cache)layer.CacheMode=new BitmapCache();
+            Canvas.SetLeft(layer,bounds.X);Canvas.SetTop(layer,bounds.Y);
             root.Children.Add(layer);return layer;
         }
         static void Flare(DrawingContext c,Point at,double size)
@@ -104,7 +107,7 @@ namespace Pisces
             Canvas.SetLeft(lattice,178);Canvas.SetTop(lattice,6);
             canvas.Children.Add(lattice);
             // Preserve the artwork's 6.5% transparent optical bleed on both sides.
-            var cell=new Image{Source=RhineArt.Picture("Matrix"),Width=375,Height=375};
+            var cell=new Image{Source=RhineArt.Picture("Matrix"),Width=375,Height=375,CacheMode=new BitmapCache()};
             RenderOptions.SetBitmapScalingMode(cell,BitmapScalingMode.HighQuality);
             Canvas.SetLeft(cell,X-187.5);Canvas.SetTop(cell,Y-187.5);canvas.Children.Add(cell);
             Canvas.SetLeft(tissue,X-tissue.Width/2);Canvas.SetTop(tissue,Y-tissue.Height/2);
@@ -161,7 +164,7 @@ namespace Pisces
             }).RenderTransform=inner;
             pulse=Plate(canvas,c=>{
                 c.DrawEllipse(null,new Pen(orange,1.6),new Point(X,Y),45,45);
-            });
+            },false); // The expanding ring needs vector edges at 3.3x.
             pulse.RenderTransform=nucleus;pulse.Opacity=0;
         }
         void CheckAnimationSettings(object sender,System.ComponentModel.PropertyChangedEventArgs e)
@@ -206,42 +209,51 @@ namespace Pisces
                 signal.KeyFrames.Add(new LinearDoubleKeyFrame(pairs[i+1],TimeSpan.FromMilliseconds(pairs[i])));
             target.BeginAnimation(OpacityProperty,signal);
         }
-        static void Spin(RotateTransform turn,double target,int duration,bool running,bool play)
+        static void Spin(RotateTransform turn,double target,int duration,bool running,bool entering,bool visible)
         {
             double origin=turn.Angle%360;
             turn.Angle=0;
-            if(!play){turn.BeginAnimation(RotateTransform.AngleProperty,null);return;}
-            // On completion settle from the current frame via the closest rest angle.
-            if(!running)origin=origin==0?target:Math.IEEERemainder(origin,360);
+            if(!visible || !running && origin==0 && !entering){turn.BeginAnimation(RotateTransform.AngleProperty,null);return;}
+            // Only a fresh page can start at a designed angle. An arriving reply
+            // settles from the live frame, including a long request already at rest.
+            if(!running)origin=origin==0 && entering?target:Math.IEEERemainder(origin,360);
             var movement=new DoubleAnimation(origin,running?target:0,
                 TimeSpan.FromMilliseconds(duration)){
                 FillBehavior=FillBehavior.Stop,
                 EasingFunction=running?(IEasingFunction)new SineEase{EasingMode=EasingMode.EaseInOut}:new CubicEase{EasingMode=EasingMode.EaseOut}};
             turn.BeginAnimation(RotateTransform.AngleProperty,movement);
         }
-        public void Sweep(bool running,bool intro)
+        public void Sweep(bool running,bool reveal,bool entering,bool visible)
         {
-            Spin(outer,running?360:-75,running?2840:935,running,running||intro);
-            Spin(inner,running?-720:120,running?2910:780,running,running||intro);
-            Spin(refraction,running?-360:90,running?1930:930,running,running||intro);
-            if(!running && !intro){
-                foreach(var layer in new[]{iris,sites,probe,pulse,reticle})
-                    layer.BeginAnimation(OpacityProperty,null);
-                nucleus.BeginAnimation(ScaleTransform.ScaleXProperty,null);
-                nucleus.BeginAnimation(ScaleTransform.ScaleYProperty,null);
+            Spin(outer,running?360:-75,running?2840:entering?935:527,running,entering,visible);
+            Spin(inner,running?-720:120,running?2910:entering?780:472,running,entering,visible);
+            Spin(refraction,running?-360:90,running?1930:entering?930:525,running,entering,visible);
+            if(!running && !reveal){
+                foreach(var layer in new[]{iris,sites,probe,pulse}){
+                    if(visible && layer.Opacity>0)Exposure(layer,0,layer.Opacity,175,0);
+                    else layer.BeginAnimation(OpacityProperty,null);
+                }
+                reticle.BeginAnimation(OpacityProperty,null);
+                if(!visible){
+                    nucleus.BeginAnimation(ScaleTransform.ScaleXProperty,null);
+                    nucleus.BeginAnimation(ScaleTransform.ScaleYProperty,null);
+                }
                 return;
             }
-            Exposure(reticle,0,.22,60,.88,100,.45,210,1);
-            Exposure(probe,0,0,120,.98,270,.68,390,.9,running?1740:790,0);
-            if(running)Exposure(iris,0,0,230,.74,740,.33,1360,.66,2270,0);
+            if(entering)Exposure(reticle,0,.22,60,.88,100,.45,210,1);
+            Exposure(probe,0,probe.Opacity,120,.93,270,.68,390,.86,running?1740:790,0);
+            if(running)Exposure(iris,0,iris.Opacity,230,.74,740,.33,1360,.66,2270,0);
             else FocusPoint();
         }
-        public void FocusPoint()
+        public void FocusPoint(bool selection=false)
         {
-            Exposure(iris,0,0,90,.9,174,.45,210,.74,610,0);
             tissue.Illuminate();
+            // If a second selection lands during a pulse, let that wave pass
+            // instead of snapping the bright ring back to its smallest radius.
+            if(selection && pulse.Opacity>.26)return;
+            Exposure(iris,0,iris.Opacity,90,.82,174,.53,222,.69,610,0);
             lattice.Dispatch(true);
-            Exposure(sites,0,0,210,0,286,.98,361,.46,454,.76,728,0);
+            Exposure(sites,0,sites.Opacity,210,0,286,.92,361,.52,454,.76,728,0);
             var radius=new DoubleAnimation(.4,3.3,TimeSpan.FromMilliseconds(680)){FillBehavior=FillBehavior.Stop,
                 EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}};
             nucleus.BeginAnimation(ScaleTransform.ScaleXProperty,radius);

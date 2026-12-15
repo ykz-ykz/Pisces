@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 
@@ -12,7 +13,8 @@ namespace Pisces
         // Animate only the leaf that changed. Editors, selection and caret never
         // inherit a reveal from their parent, even on a fast second response.
         readonly HashSet<FrameworkElement> deskCues=new HashSet<FrameworkElement>();
-        int deskGrammarTurn,deskFilesSlot;
+        int deskGrammarTurn,deskFilesSlot,deskCardTurn;
+        bool deskCardOpen;
 
         static DoubleAnimationUsingKeyFrames DeskEase(double from,double to,int delay,int duration)
         {
@@ -37,9 +39,10 @@ namespace Pisces
                 alpha=Math.Max(alpha,layer.Opacity);
                 dx=transform.X;dy=transform.Y;delay=0;
             }
-            transform.BeginAnimation(TranslateTransform.XProperty,DeskEase(dx,0,delay,274));
-            transform.BeginAnimation(TranslateTransform.YProperty,DeskEase(dy,0,delay,274));
-            var opacity=DeskEase(alpha,1,delay,274);
+            int duration=dx==0 && dy==0?182:274;
+            transform.BeginAnimation(TranslateTransform.XProperty,dx==0?null:DeskEase(dx,0,delay,duration));
+            transform.BeginAnimation(TranslateTransform.YProperty,dy==0?null:DeskEase(dy,0,delay,duration));
+            var opacity=DeskEase(alpha,1,delay,duration);
             opacity.Completed+=delegate{deskCues.Remove(layer);};
             layer.BeginAnimation(OpacityProperty,opacity);
         }
@@ -64,6 +67,9 @@ namespace Pisces
             }
             deskCues.Clear();
             Desk<Grid>("Analysis").BeginAnimation(HeightProperty,null);
+            Part<TextBox>("HomeOutput").BeginAnimation(OpacityProperty,null);
+            Part<TextBlock>("HomeOutputHint").BeginAnimation(OpacityProperty,null);
+            FoldDeskCard(Desk<Grid>("Folio").Parent==Desk<Grid>("CompactFolio") && rhineTerm!=null,false);
         }
         void DeskLanguages(int at)
         {
@@ -76,29 +82,64 @@ namespace Pisces
         void DeskCaption(string side,int at,bool fresh)
         {
             PulseDeskPin(side+"Pin",at);
-            DeskCue(side+"Title",at+12,-5,0,fresh?.18:.73);
-            DeskCue(side+"Index",at+64,-11,0,fresh?.12:.44);
+            DeskCue(side+"Title",at+12,fresh?-4:0,0,fresh?.18:.82);
+            DeskCue(side+"Index",at+64,fresh?6:0,0,fresh?.12:.67);
+        }
+        // The card shares the instrument on wide windows. In a narrow window
+        // move only the rows underneath it, never the editor or its scroll offset.
+        void FoldDeskCard(bool open,bool animate)
+        {
+            var drawer=Desk<Grid>("CompactFolio");
+            var card=Desk<Grid>("Folio");
+            int turn=++deskCardTurn;
+            deskCardOpen=open;
+            double from=drawer.Visibility==Visibility.Visible?drawer.ActualHeight:0;
+            double opacity=from>0?drawer.Opacity:0;
+            drawer.IsHitTestVisible=open;
+            KeyboardNavigation.SetTabNavigation(drawer,open?KeyboardNavigationMode.Continue:KeyboardNavigationMode.None);
+            if(!animate || !DeskCanAnimate || !open && from<=0){
+                drawer.Visibility=open?Visibility.Visible:Visibility.Collapsed;
+                drawer.BeginAnimation(HeightProperty,null);
+                drawer.BeginAnimation(OpacityProperty,null);
+                drawer.ClipToBounds=false;
+                return;
+            }
+            drawer.Visibility=Visibility.Visible;
+            drawer.ClipToBounds=true;
+            card.Measure(new Size(Math.Max(1,rhineBench.ActualWidth),Double.PositiveInfinity));
+            double target=open?card.DesiredSize.Height:0;
+            var motion=new DoubleAnimation(from,target,TimeSpan.FromMilliseconds(open?267:198)){
+                EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}};
+            motion.Completed+=delegate{
+                if(turn!=deskCardTurn || rhineBench==null)return;
+                FoldDeskCard(open,false);
+                if(!open)ShowDeskTerm(null);
+            };
+            drawer.BeginAnimation(HeightProperty,motion);
+            drawer.BeginAnimation(OpacityProperty,DeskEase(opacity,open?1:0,0,open?214:208));
         }
         void RevealDeskFolio(bool opening,int at=0)
         {
             if(!DeskCanAnimate || Desk<Grid>("Folio").Visibility!=Visibility.Visible)return;
             if(opening){
-                DeskCue("Folio",at,29,5,.05);
+                DeskCue("Folio",at,15,3,.08);
                 ExposeRhinePlate(Desk<Grid>("FolioCard"),Math.Max(0,at-28));
             }
-            DeskCue("FolioTab",at+54,opening?-7:-3,0,opening?.1:.63);
-            DeskCue("Word",at+76,-8,0,opening?.15:.48);
-            DeskCue("Sound",at+117,0,6,.22);
-            DeskCue("Meaning",at+156,0,6,.22);
-            DeskCue("ReadWord",at+176,5,0,.48);
-            DeskCue("SaveWord",at+211,5,0,.48);
-            PulseDeskPin("FolioPin",at+180);
+            DeskCue("FolioTab",at+(opening?54:0),opening?-6:0,0,opening?.1:.76);
+            DeskCue("Word",at+(opening?76:0),opening?-7:0,0,opening?.15:.57);
+            DeskCue("Sound",at+(opening?117:27),0,opening?5:2,opening?.22:.53);
+            DeskCue("Meaning",at+(opening?156:41),0,opening?5:2,opening?.22:.53);
+            if(opening || rhineTerm!=null){
+                DeskCue("ReadWord",at+(opening?176:47),opening?5:0,0,opening?.48:.79);
+                DeskCue("SaveWord",at+(opening?211:68),opening?5:0,0,opening?.48:.79);
+            }
+            PulseDeskPin("FolioPin",at+(opening?180:12));
         }
         void RefreshDeskSections(bool entering)
         {
             // Shuffle the instruments as units. The controls inside each one
             // still resolve in reading order and existing text never gets masked.
-            int target=0,actions=123;
+            int target=0,actions=34;
             if(entering){
                 var slots=RhineOrder(9);
                 const int step=36;
@@ -130,11 +171,11 @@ namespace Pisces
                 ExposeRhinePlate(Desk<DockPanel>("Actions"),actions);
             }
             DeskCaption("Target",target,entering);
-            DeskCue("ReadTarget",target+58,6,0,.44);
-            DeskCue("Copy",target+101,6,0,.44);
-            DeskCue("Grammar",actions,0,7,.29);
-            DeskCue("Detail",actions+47,0,7,.29);
-            DeskCue("Tokens",actions+79,9,0,.27);
+            DeskCue("ReadTarget",target+58,entering?6:0,0,entering?.44:.68);
+            DeskCue("Copy",target+101,entering?6:0,0,entering?.44:.68);
+            DeskCue("Grammar",actions,0,entering?7:3,entering?.29:.53);
+            DeskCue("Detail",actions+47,0,entering?7:3,entering?.29:.53);
+            DeskCue("Tokens",actions+79,entering?9:3,0,entering?.27:.53);
         }
         void RevealDeskRows(int delay)
         {

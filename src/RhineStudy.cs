@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 
 namespace Pisces
@@ -104,6 +105,7 @@ namespace Pisces
             studyScope=(Canvas)studyInstrument.FindName("Scope");
             studyInstrument.Children.Remove(studyScope);
             studyScope.Visibility=Visibility.Collapsed;
+            studyScope.Opacity=0;
             host.Children.Insert(0,studyScope);
             page.Children.Insert(0,studyInstrument);
             host.Children.Remove(bookmarkButton);
@@ -247,11 +249,6 @@ namespace Pisces
             StudyOverride(tools,RenderTransformProperty,align);
             SizeChangedEventHandler move=delegate(object sender,SizeChangedEventArgs change){
                 align.X=text.ActualWidth>0?(text.ActualWidth+tools.ActualWidth)/2+5:0;
-                // A new example can be much wider than the old one. Reveal its
-                // audio controls in place instead of gliding them through the words.
-                if(sender==text && studyRevealed && tools.IsVisible && WorkspaceMotion &&
-                    change.PreviousSize.Width>0 && Math.Abs(change.NewSize.Width-change.PreviousSize.Width)>22)
-                    tools.BeginAnimation(OpacityProperty,Transition(.14,1,160));
             };
             tools.SizeChanged+=move;
             text.SizeChanged+=move;
@@ -262,6 +259,15 @@ namespace Pisces
                 tools.Children.Remove(speaker);
                 tools.Children.Add(speaker);
             });
+        }
+
+        // Only a replacement sentence cues the tools. Resizing a window or
+        // revealing the translation must not flash an unchanged speaker.
+        void SignalStudyAudio()
+        {
+            if(!WorkspaceMotion)return;
+            var tools=Part<StackPanel>("StudyContextTools");
+            tools.BeginAnimation(OpacityProperty,Transition(.04,1,194));
         }
 
         void FitRhineCard(bool shortView,double width)
@@ -281,7 +287,7 @@ namespace Pisces
             Part<Grid>("StudyProgressTrack").Visibility=Visibility.Visible;
             Part<Grid>("StudyCardFooter").Margin=shortView?new Thickness(12,4,12,6):new Thickness(18,6,18,18);
             ((Grid)studyInstrument.FindName("FootMarks")).Visibility=
-                width>=500 && !studyRevealed && studyMode==StudyModeKind.Flashcard?Visibility.Visible:Visibility.Collapsed;
+                width>=500 && studyMode==StudyModeKind.Flashcard?Visibility.Visible:Visibility.Collapsed;
             var ctx=Part<Border>("StudyContextBox");
             ctx.MinHeight=shortView?33:42;
             bool tight=shortView && ActualHeight<410;
@@ -334,9 +340,13 @@ namespace Pisces
         void TurnStudyScope(string name,double angle,int duration)
         {
             var plate=(Canvas)studyInstrument.FindName(name);
-            var rotation=new RotateTransform();
+            var rotation=new RotateTransform(WorkspaceMotion?angle:0);
             plate.RenderTransform=rotation;
-            if(WorkspaceMotion)rotation.BeginAnimation(RotateTransform.AngleProperty,Transition(angle,0,duration));
+            if(WorkspaceMotion){
+                var turn=Transition(angle,0,duration);
+                turn.FillBehavior=FillBehavior.HoldEnd;
+                rotation.BeginAnimation(RotateTransform.AngleProperty,turn);
+            }
         }
 
         // Finite double pulses, confined to contacts and instrument markings.
@@ -361,6 +371,19 @@ namespace Pisces
             StudyPulse("StatusSlashes",247,.27);
         }
 
+        // BeginAnimation can expose the base value before the first clock
+        // tick. Use the current pose as the base, even during rapid reversals.
+        static void StudyExposure(UIElement layer,double target,int duration)
+        {
+            double from=layer.Opacity;
+            layer.BeginAnimation(OpacityProperty,null);
+            if(!WorkspaceMotion || Math.Abs(from-target)<.001){layer.Opacity=target;return;}
+            layer.Opacity=from;
+            var motion=Transition(from,target,duration);
+            motion.FillBehavior=FillBehavior.HoldEnd;
+            layer.BeginAnimation(OpacityProperty,motion);
+        }
+
         void ShowStudyScope(bool backwards)
         {
             if(studyInstrument==null)return;
@@ -369,10 +392,9 @@ namespace Pisces
             ((TextBlock)studyInstrument.FindName("Phase")).Text="RECALL";
             var veil=(Border)studyInstrument.FindName("Veil");
             double target=studyMode==StudyModeKind.Flashcard?0:.55;
-            veil.Opacity=target;
-            veil.BeginAnimation(OpacityProperty,WorkspaceMotion?Transition(.64,target,425):null);
-            studyScope.BeginAnimation(OpacityProperty,null);
-            studyScope.Opacity=1;
+            StudyExposure(veil,target,390);
+            StudyExposure(studyScope,1,212);
+            StudyExposure((Grid)studyInstrument.FindName("FootMarks"),1,175);
             LightStudyField(backwards);
             BeginStudyInstruments();
             if(studyMode!=StudyModeKind.Flashcard)return;
@@ -387,21 +409,22 @@ namespace Pisces
             TurnStudyScope("Outer",backwards?48:-48,545);
             TurnStudyScope("Inner",backwards?-9:12,510);
             var guides=(Canvas)studyInstrument.FindName("Guides");
-            var scale=new ScaleTransform(1,1);
+            var scale=new ScaleTransform(WorkspaceMotion?1.46:1,1);
             guides.RenderTransform=scale;
-            if(WorkspaceMotion)scale.BeginAnimation(ScaleTransform.ScaleXProperty,Transition(1.8,1,495));
+            if(WorkspaceMotion){
+                var motion=Transition(1.46,1,432);
+                motion.FillBehavior=FillBehavior.HoldEnd;
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty,motion);
+            }
         }
 
         int SettleStudyScope()
         {
             if(studyInstrument==null)return 0;
             var veil=(Border)studyInstrument.FindName("Veil");
-            double from=veil.Opacity;
-            veil.Opacity=.64;
-            veil.BeginAnimation(OpacityProperty,WorkspaceMotion?Transition(from,.64,265):null);
-            double opacity=studyScope.Opacity;
-            studyScope.Opacity=0;
-            studyScope.BeginAnimation(OpacityProperty,WorkspaceMotion?Transition(opacity,0,95):null);
+            StudyExposure(veil,.64,280);
+            StudyExposure(studyScope,0,128);
+            StudyExposure((Grid)studyInstrument.FindName("FootMarks"),0,92);
             RefreshStudyFlow();
             // Let the optical marks clear before either line of text crosses them.
             return WorkspaceMotion && studyScope.IsVisible ? 58 : 0;

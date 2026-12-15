@@ -278,9 +278,6 @@ namespace Pisces
                 ExposeRhinePlate(Part<Border>("PracticeSettingsBox"),10,true);
                 ExposeRhinePlate(Part<ListBox>("PracticeMode"),108);
             });
-            foreach(string slot in new[]{"PracticeGroupSlot","PracticeQuizSlot","PracticeSpellSlot","PracticeCueSlot"}){
-                WatchRhineSection(slot,delegate{ExposeRhinePlate(Part<DockPanel>(slot),rhineRandom.Next(51,184));});
-            }
             foreach(string name in new[]{"AddWordBox","BatchImportBox"}){
                 WatchRhineSection(name,delegate{
                     var entry=Part<Border>(name);

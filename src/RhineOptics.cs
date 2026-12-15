@@ -35,9 +35,8 @@ namespace Pisces
                 // glancing reflection across the black file, registered on its final bounds
                 var glare=R<Grid>("RailGlint");
                 Canvas.SetLeft(glare,Canvas.GetLeft(plaque));
-                var plate=rhineTabs[active].Tile;
-                Canvas.SetTop(glare,top+Canvas.GetTop(plate));
-                glare.RenderTransform=plate.RenderTransform;
+                Canvas.SetTop(glare,top+Canvas.GetTop(railPlate));
+                glare.RenderTransform=railPlate.RenderTransform;
                 glare.Width=plaque.Width;glare.Height=plaque.Height;
                 var lens=R<System.Windows.Shapes.Rectangle>("GlintLens");
                 var travel=new TranslateTransform();
@@ -49,6 +48,7 @@ namespace Pisces
                 RhineScope.Exposure(glare,0,0,116,0,215,.46,330,.28,461,0);
                 Canvas.SetLeft(accent,Canvas.GetLeft(marker)+9);
                 Canvas.SetTop(accent,top+Canvas.GetTop(marker)+5);
+                accent.RenderTransform=marker.RenderTransform;
                 RhineScope.Exposure(accent,0,0,139,0,168,.8,206,.04,260,.97,357,.18,550,0);
                 RhineScope.Exposure(marker,0,.33,49,.95,97,.41,181,1);
                 RhineScope.Exposure(R<Border>("RailDash"),0,.15,73,1,107,.23,167,1);

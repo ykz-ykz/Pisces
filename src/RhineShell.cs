@@ -28,16 +28,16 @@ namespace Pisces
         {
             internal Button Button;
             internal Grid Content,Row;
-            internal Viewbox Tile;
             internal Canvas Lettering;
             internal TextBlock Caption;
             internal Grid Legend,Code;
-            internal RhineFilaments Fibres;
             internal TextBlock En,Label,Count;
             internal Path Glyph;
             internal Rectangle Stop;
         }
         LabTab[] rhineTabs;
+        Viewbox railPlate;
+        RhineFilaments railFibres;
         string railCurrent;
         Border rhinePaper,rhineNight;
         Grid rhineHead;
@@ -69,10 +69,8 @@ namespace Pisces
                 tab.Count.SetBinding(VisibilityProperty,new Binding("Visibility"){Source=Part<Border>("StudyNavBadge")});
                 tab.Row.Children.Add(tab.Count);
             }
-            var tile=new Canvas{Width=245,Height=157,ClipToBounds=true,Background=new ImageBrush(RhineArt.Picture("Tile"))};
-            tile.Children.Add(tab.Fibres=new RhineFilaments());
             var print=tab.Lettering=new Canvas{Width=245,Height=157};
-            tile.Children.Add(print);
+            ((Canvas)railPlate.Child).Children.Add(print);
             tab.Caption=LabText("0"+(i+1)+"    /    SECTION",11,Brushes.White);
             At(print,tab.Caption,17,10);
             tab.Code=new Grid{Width=214,Height=80};
@@ -90,12 +88,6 @@ namespace Pisces
             var sub=LabText(rhineEnglish[i],12,Brushes.White);sub.HorizontalAlignment=HorizontalAlignment.Right;
             legend.Children.Add(cn);legend.Children.Add(sub);
             At(print,legend,17,113);
-            tab.Tile=new Viewbox{Child=tile,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Center,Opacity=0};
-            RenderOptions.SetBitmapScalingMode(tab.Tile,BitmapScalingMode.HighQuality);
-            // Keep a plate at its native aspect ratio even while its button changes row height.
-            tab.Tile.IsHitTestVisible=false;
-            Panel.SetZIndex(tab.Tile,2);
-            rhineRail.Children.Add(tab.Tile);
             tab.Stop=new Rectangle{Width=5,Height=5,Fill=RhineArt.Ink("#252825"),IsHitTestVisible=false};
             rhineRail.Children.Add(tab.Stop);
             RhineSet(button,AutomationProperties.NameProperty,rhineNames[i]);
@@ -143,9 +135,21 @@ namespace Pisces
             var slot=R<ContentControl>("CommandSlot");
             slot.Content=commands;
             rhineRestore.Add(delegate{slot.Content=null;oldTools.Children.Insert(at,commands);});
+            // One continuous background and fibre clock. Only the ink changes on a switch.
+            var tile=new Canvas{Width=245,Height=157,ClipToBounds=true,Background=new ImageBrush(RhineArt.Picture("Tile"))};
+            tile.Children.Add(railFibres=new RhineFilaments());
+            railPlate=new Viewbox{Child=tile,Stretch=Stretch.Uniform,IsHitTestVisible=false};
+            RenderOptions.SetBitmapScalingMode(railPlate,BitmapScalingMode.HighQuality);
+            Panel.SetZIndex(railPlate,2);
+            rhineRail.Children.Add(railPlate);
             rhineTabs=new LabTab[navigationOrder.Length];
             for(int i=0;i<navigationOrder.Length;i++){
                 var b=Part<Button>(navigationOrder[i]);
+                // On a Rhine cold start the original glyph is detached before
+                // its first ancestor lookup. Bind to its owning button directly
+                // so both its normal and selected strokes survive a theme swap.
+                var glyph=FindVisual<Path>((DependencyObject)b.Content);
+                if(glyph!=null)glyph.SetBinding(Shape.StrokeProperty,new Binding("Foreground"){Source=b});
                 var parent=(Panel)b.Parent;
                 int index=parent.Children.IndexOf(b);
                 parent.Children.Remove(b);
@@ -171,12 +175,14 @@ namespace Pisces
         }
         void RemoveRhineShell()
         {
+            CloseBoot();
             UnmountRailFilm();
             StopRhineSections();
             view.Children.Remove(rhinePaper);
             view.Children.Remove(rhineNight);
             rhineNight=null;rhineDark=false;rhinePresented=false;
             view.Children.Remove(rhineEffects);
+            railPlate=null;railFibres=null;
             rhineTabs=null;rhinePaper=null;rhineEffects=null;rhineRail=null;rhineHead=null;rhineShell=null;
             railCurrent=null;
         }

@@ -41,6 +41,7 @@ namespace Pisces
         internal static byte[] Capture(CancellationToken finish,CancellationToken cancel,Action ready)
         {
             cancel.ThrowIfCancellationRequested();
+            using(UiSound.Quiet())
             using(var recorder=new PracticeRecorder())
             {
                 recorder.Open(cancel);

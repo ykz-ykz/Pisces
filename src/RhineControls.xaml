@@ -165,6 +165,9 @@
     <Setter Property="Width" Value="35"/><Setter Property="Height" Value="35"/>
     <Setter Property="Padding" Value="0"/><Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="FontSize" Value="16"/>
   </Style>
+  <Style x:Key="CaptionCorner" TargetType="Rectangle">
+    <Setter Property="RadiusX" Value="0"/><Setter Property="RadiusY" Value="0"/>
+  </Style>
   <Style x:Key="CaptionAction" TargetType="Button" BasedOn="{StaticResource IconButton}">
     <Setter Property="Height" Value="30"/><Setter Property="Width" Value="36"/><Setter Property="FontSize" Value="11"/>
   </Style>
@@ -327,7 +330,17 @@
         <ContentPresenter VerticalAlignment="Center" Margin="0,0,12,0" RecognizesAccessKey="True"/>
         <Border Grid.Column="1" Name="Track" Width="44" Height="22" Background="#CFFFFFFF" BorderBrush="#737670" BorderThickness="1">
           <Grid>
-            <Ellipse Width="6" Height="6" Stroke="#6A6E66" HorizontalAlignment="Right" Margin="0,0,7,0"/>
+            <!-- Keep a clear inset around both contours at fractional DPI. -->
+            <Path Name="OffRing" Width="8" Height="8" Fill="#6A6E66" HorizontalAlignment="Right"
+                  VerticalAlignment="Center" Margin="0,0,6,0" Stretch="None"
+                  UseLayoutRounding="False" SnapsToDevicePixels="False">
+              <Path.Data>
+                <GeometryGroup FillRule="EvenOdd">
+                  <EllipseGeometry Center="4,4" RadiusX="3" RadiusY="3"/>
+                  <EllipseGeometry Center="4,4" RadiusX="2" RadiusY="2"/>
+                </GeometryGroup>
+              </Path.Data>
+            </Path>
             <Border Name="Fill" Background="{StaticResource RhBlack}" Opacity="0">
               <Rectangle Fill="White" Width="1.2" Height="7.5" HorizontalAlignment="Left" Margin="10,0,0,0"/>
             </Border>
@@ -362,6 +375,24 @@
       </Trigger>
     </Style.Triggers>
   </Style>
+  <!-- Two coincident ink passes keep every glyph readable while the shared
+       selection plate moves. Only the clip travels. Both labels stay on-grid. -->
+  <ControlTemplate x:Key="RhineTabFace" TargetType="RadioButton">
+    <Grid Background="Transparent" SnapsToDevicePixels="True">
+      <Border Style="{StaticResource RhHover}" Background="#A6FFFFFF"/>
+      <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      <Border Name="TabInk" Visibility="Hidden" Background="{StaticResource RhBlack}" IsHitTestVisible="False"
+              RenderOptions.EdgeMode="Aliased">
+        <TextBlock Text="{TemplateBinding Content}" Margin="{TemplateBinding Padding}" Foreground="White"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <Border Style="{StaticResource RhFocus}"/>
+    </Grid>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="TabInk" Property="Visibility" Value="Visible"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
   <Style x:Key="ChartChoice" TargetType="RadioButton">
     <Setter Property="FocusVisualStyle" Value="{x:Null}"/><Setter Property="Cursor" Value="Hand"/>
     <Setter Property="Foreground" Value="{StaticResource RhBlack}"/><Setter Property="FontWeight" Value="SemiBold"/>
@@ -379,6 +410,16 @@
         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
       </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
+    <Style.Triggers>
+      <Trigger Property="GroupName" Value="SettingsSections"><Setter Property="Template" Value="{StaticResource RhineTabFace}"/></Trigger>
+      <Trigger Property="GroupName" Value="AboutPages"><Setter Property="Template" Value="{StaticResource RhineTabFace}"/></Trigger>
+      <Trigger Property="GroupName" Value="WorkbenchPane"><Setter Property="Template" Value="{StaticResource RhineTabFace}"/></Trigger>
+      <Trigger Property="GroupName" Value="TrendMetric"><Setter Property="Template" Value="{StaticResource RhineTabFace}"/></Trigger>
+      <Trigger Property="GroupName" Value="ModelMetric"><Setter Property="Template" Value="{StaticResource RhineTabFace}"/></Trigger>
+      <Trigger Property="GroupName" Value="VocabFilter"><Setter Property="Template" Value="{StaticResource RhineTabFace}"/></Trigger>
+      <Trigger Property="GroupName" Value="BooksTab"><Setter Property="Template" Value="{StaticResource RhineTabFace}"/></Trigger>
+      <Trigger Property="GroupName" Value="BookCat"><Setter Property="Template" Value="{StaticResource RhineTabFace}"/></Trigger>
+    </Style.Triggers>
   </Style>
   <Style x:Key="SectionTab" TargetType="RadioButton" BasedOn="{StaticResource ChartChoice}">
     <Setter Property="Padding" Value="10,7"/><Setter Property="FontSize" Value="14"/><Setter Property="GroupName" Value="SettingsSections"/>
@@ -453,14 +494,15 @@
       <ControlTemplate TargetType="ListBoxItem">
         <Grid Background="Transparent">
           <Border Style="{StaticResource RhHover}" Background="#D9FFFFFF"/>
-          <Border Name="Plate" Background="{StaticResource RhBlack}" Visibility="Hidden"/>
           <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Border Name="TabInk" Background="{StaticResource RhBlack}" Visibility="Hidden" IsHitTestVisible="False" RenderOptions.EdgeMode="Aliased">
+            <TextBlock Text="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="White"/>
+          </Border>
           <Border Style="{StaticResource RhFocus}"/>
         </Grid>
         <ControlTemplate.Triggers>
           <Trigger Property="IsSelected" Value="True">
-            <Setter TargetName="Plate" Property="Visibility" Value="Visible"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter TargetName="TabInk" Property="Visibility" Value="Visible"/>
           </Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>
@@ -471,21 +513,27 @@
       <ControlTemplate TargetType="ListBoxItem">
         <Grid Background="Transparent">
           <Border Style="{StaticResource RhHover}" Background="#D9FFFFFF"/>
-          <Border Name="Plate" Visibility="Hidden" Background="{StaticResource RhBlack}"/>
           <StackPanel VerticalAlignment="Center">
             <Path Name="ModeGlyph" Data="{TemplateBinding Tag}" Height="22" Width="22" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.55"
                   StrokeLineJoin="Round" HorizontalAlignment="Center"/>
             <ContentPresenter Name="ModeTitle" Margin="0,5,0,0" HorizontalAlignment="Center"/>
           </StackPanel>
+          <Border Name="TabInk" Background="{StaticResource RhBlack}" Visibility="Hidden" IsHitTestVisible="False" RenderOptions.EdgeMode="Aliased">
+            <StackPanel VerticalAlignment="Center">
+              <Path Name="InkGlyph" Data="{TemplateBinding Tag}" Height="22" Width="22" Stroke="{StaticResource RhLime}"
+                    StrokeThickness="1.55" StrokeLineJoin="Round" HorizontalAlignment="Center"/>
+              <TextBlock Name="InkTitle" Margin="0,5,0,0" HorizontalAlignment="Center" Text="{TemplateBinding Content}" Foreground="White"/>
+            </StackPanel>
+          </Border>
           <Border Style="{StaticResource RhFocus}"/>
         </Grid>
         <ControlTemplate.Triggers>
           <Trigger Property="IsSelected" Value="True">
-            <Setter TargetName="Plate" Property="Visibility" Value="Visible"/><Setter TargetName="ModeGlyph" Property="Stroke" Value="{StaticResource RhLime}"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter TargetName="TabInk" Property="Visibility" Value="Visible"/>
           </Trigger>
           <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ListBox}}" Value="compact">
             <Setter TargetName="ModeGlyph" Property="Visibility" Value="Collapsed"/><Setter TargetName="ModeTitle" Property="Margin" Value="0"/>
+            <Setter TargetName="InkGlyph" Property="Visibility" Value="Collapsed"/><Setter TargetName="InkTitle" Property="Margin" Value="0"/>
           </DataTrigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>
@@ -496,7 +544,10 @@
     <Setter Property="KeyboardNavigation.TabNavigation" Value="Once"/>
     <Setter Property="FontSize" Value="13"/><Setter Property="Height" Value="37"/>
     <Setter Property="ItemContainerStyle" Value="{StaticResource PracticeSegment}"/>
-    <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></Setter.Value></Setter>
+    <!-- Star columns distribute leftover device pixels between the cells. -->
+    <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate>
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions></Grid>
+    </ItemsPanelTemplate></Setter.Value></Setter>
     <Setter Property="Template"><Setter.Value>
       <ControlTemplate TargetType="ListBox">
         <Border Background="#69FFFFFF" BorderBrush="{StaticResource RhEdge}" BorderThickness="1"><ItemsPresenter/></Border>

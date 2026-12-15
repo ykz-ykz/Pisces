@@ -8,9 +8,9 @@ using System.Reflection;
 [assembly: AssemblyTitle("Pisces")]
 [assembly: AssemblyProduct("Pisces")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 ykz-ykz")]
-[assembly: AssemblyVersion("1.3.3.0")]
-[assembly: AssemblyFileVersion("1.3.3.0")]
-[assembly: AssemblyInformationalVersion("1.3.3")]
+[assembly: AssemblyVersion("1.3.4.0")]
+[assembly: AssemblyFileVersion("1.3.4.0")]
+[assembly: AssemblyInformationalVersion("1.3.4")]
 
 namespace Pisces
 {
@@ -67,11 +67,13 @@ namespace Pisces
                     var settingsListener=Listen(configure,dispatcher,resident,true);
                     try
                     {
+                        UiSound.Start(UiAudioPlayer.Play);
                         if(!background)resident.Open(settings);
                         resident.Run();
                     }
                     finally
                     {
+                        UiSound.Shutdown();
                         showListener.Unregister(null);
                         settingsListener.Unregister(null);
                     }

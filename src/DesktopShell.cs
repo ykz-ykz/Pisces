@@ -89,8 +89,6 @@ namespace Pisces
         {
             var button=Part<Button>("MaximizeDesktop");
             bool full=WindowState==WindowState.Maximized;
-            Part<FrameworkElement>("CaptionSquare").Visibility=full?Visibility.Collapsed:Visibility.Visible;
-            Part<FrameworkElement>("CaptionRestore").Visibility=full?Visibility.Visible:Visibility.Collapsed;
             button.ToolTip=full?"向下还原":"最大化";
             AutomationProperties.SetName(button,(string)button.ToolTip);
         }

@@ -199,31 +199,17 @@ namespace Pisces
             Part<Button>("RecentCopy").IsEnabled=!String.IsNullOrWhiteSpace(translated);
             Part<Button>("RecentContinue").IsEnabled=!String.IsNullOrWhiteSpace(original) && !String.IsNullOrWhiteSpace(translated);
 
-            if(!String.IsNullOrWhiteSpace(original))
-            {
-                bool hasContext=row.Blocks.Length==1 && (!String.IsNullOrWhiteSpace(row.Before) || !String.IsNullOrWhiteSpace(row.After));
-                body.Children.Add(BuildSourceCard(hasContext ? row.Before : "", original, hasContext ? row.After : ""));
-            }
-
-            if(!String.IsNullOrWhiteSpace(translated))
-                TableLayout.Populate(body,translated,text=>Selectable(text,18));
-
-            if(!String.IsNullOrWhiteSpace(row.Expansion))
-                body.Children.Add(new TextBlock { Text=row.Expansion, Foreground=Muted, FontSize=14, TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,3,0,0) });
-
-            if(!String.IsNullOrWhiteSpace(row.Ipa))
-                body.Children.Add(new TextBlock { Text=row.SecondLanguage=="en" ? Pronunciation.EnglishDisplay(row.Ipa) : row.Ipa,
-                    Foreground=Muted, Margin=new Thickness(0,3,0,4) });
+            bool hasContext=row.Blocks.Length==1 && (!String.IsNullOrWhiteSpace(row.Before) || !String.IsNullOrWhiteSpace(row.After));
+            AddExcerpt(body,hasContext ? row.Before : "",original,hasContext ? row.After : "",
+                translated,row.Expansion,row.Ipa,row.SecondLanguage);
 
             if(row.Turns!=null && row.Turns.Length>0)
             {
-                var ink=(Brush)view.FindResource("Ink");
-                var line=(Brush)view.FindResource("Line");
                 for(int i=0;i<row.Turns.Length;i++)
                 {
                     var t=row.Turns[i];
                     if(t==null)continue;
-                    foreach(var elem in BuildTurnElements(t.Question ?? "", t.Answer ?? "", ink, line, i==0))
+                    foreach(var elem in BuildTurnElements(t.Question ?? "", t.Answer ?? "", i+1))
                         body.Children.Add(elem);
                 }
             }
@@ -231,8 +217,10 @@ namespace Pisces
             if(body.Children.Count==0)
                 Part<TextBlock>("RecentDetailStatus").Text="这条记录没有保存正文。";
 
-            Part<ScrollViewer>("RecentDetailScroll").ScrollToTop();
-            if(RhineActive)RevealRhineGroup(body,33);
+            if(!rhineChanging){
+                Part<ScrollViewer>("RecentDetailScroll").ScrollToTop();
+                if(RhineActive && body.IsVisible)RevealRhineDialogue(body);
+            }
         }
         void CopyRecentTranslation()
         {

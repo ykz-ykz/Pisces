@@ -189,6 +189,47 @@
         </Grid><ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
+    <ControlTemplate x:Key="AudioLevelRail" TargetType="RepeatButton">
+      <Grid Background="Transparent"><Border Background="{TemplateBinding Background}" Height="4" CornerRadius="{DynamicResource ButtonRadius}" VerticalAlignment="Center"/></Grid>
+    </ControlTemplate>
+    <ControlTemplate x:Key="AudioLevel" TargetType="Slider">
+      <Grid Background="Transparent">
+        <Border Name="KeyFocus" CornerRadius="{DynamicResource ButtonRadius}" BorderThickness="1" Margin="-2,1"/>
+        <Track Name="PART_Track" Orientation="Horizontal">
+          <Track.DecreaseRepeatButton>
+            <RepeatButton Focusable="False" Template="{StaticResource AudioLevelRail}" Background="{DynamicResource Accent}" Command="Slider.DecreaseLarge"/>
+          </Track.DecreaseRepeatButton>
+          <Track.Thumb>
+            <Thumb Width="16" Focusable="False">
+              <Thumb.Template><ControlTemplate TargetType="Thumb">
+                <Grid Background="Transparent">
+                  <Border Name="Knob" Height="16" VerticalAlignment="Center" Background="{DynamicResource Accent}" CornerRadius="{DynamicResource ButtonRadius}">
+                    <Border Background="{DynamicResource Paper}" Margin="5" CornerRadius="{DynamicResource ButtonRadius}"/>
+                  </Border>
+                </Grid>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Knob" Property="Background" Value="{DynamicResource FocusInk}"/></Trigger>
+                  <Trigger Property="IsDragging" Value="True"><Setter TargetName="Knob" Property="Background" Value="{DynamicResource DataInk}"/></Trigger>
+                </ControlTemplate.Triggers>
+              </ControlTemplate></Thumb.Template>
+            </Thumb>
+          </Track.Thumb>
+          <Track.IncreaseRepeatButton>
+            <RepeatButton Focusable="False" Template="{StaticResource AudioLevelRail}" Background="{DynamicResource Line}" Command="Slider.IncreaseLarge"/>
+          </Track.IncreaseRepeatButton>
+        </Track>
+      </Grid>
+      <ControlTemplate.Triggers>
+        <MultiDataTrigger>
+          <MultiDataTrigger.Conditions>
+            <Condition Binding="{Binding IsKeyboardFocused, RelativeSource={RelativeSource Self}}" Value="True"/>
+            <Condition Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"/>
+          </MultiDataTrigger.Conditions>
+          <Setter TargetName="KeyFocus" Property="BorderBrush" Value="{DynamicResource FocusInk}"/>
+        </MultiDataTrigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".38"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate>
     <Style TargetType="CheckBox"><Setter Property="FocusVisualStyle" Value="{x:Null}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,6"/><Setter Property="Foreground" Value="{StaticResource Ink}"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox"><Grid Background="Transparent" MinHeight="30"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <ContentPresenter VerticalAlignment="Center" Margin="0,0,12,0"/><Border Grid.Column="1" Name="Track" Width="36" Height="20" Background="#DCE8E2" BorderBrush="#B1C9BE" BorderThickness="1" CornerRadius="10"><Grid>
@@ -226,6 +267,27 @@
       <Setter Property="UseLayoutRounding" Value="False"/>
       <Setter Property="SnapsToDevicePixels" Value="False"/>
     </Style>
+    <Style x:Key="CaptionCorner" TargetType="Rectangle">
+      <Setter Property="RadiusX" Value="3"/><Setter Property="RadiusY" Value="3"/>
+    </Style>
+    <DataTemplate x:Key="CaptionMinimizeIcon">
+      <Path Style="{StaticResource CaptionStroke}" Data="M3 8 H13"/>
+    </DataTemplate>
+    <DataTemplate x:Key="CaptionMaximizeIcon">
+      <Grid Width="16" Height="16">
+        <Rectangle x:Name="CaptionSquare" Width="11" Height="11" Style="{DynamicResource CaptionCorner}" StrokeThickness="1.45" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" UseLayoutRounding="False"/>
+        <Path x:Name="CaptionRestore" Visibility="Collapsed" Style="{StaticResource CaptionStroke}" Data="M5.5 4 Q5.5 2 8 2 H11.5 Q14 2 14 4.5 V8 Q14 10.5 12 10.5 M4.5 5.5 H8 Q10.5 5.5 10.5 8 V11.5 Q10.5 14 8 14 H4.5 Q2 14 2 11.5 V8 Q2 5.5 4.5 5.5 Z"/>
+      </Grid>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding WindowState,RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+          <Setter TargetName="CaptionSquare" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="CaptionRestore" Property="Visibility" Value="Visible"/>
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+    <DataTemplate x:Key="CaptionCloseIcon">
+      <Path Style="{StaticResource CaptionStroke}" Data="M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5"/>
+    </DataTemplate>
     <Style x:Key="CaptionAction" TargetType="Button" BasedOn="{StaticResource IconButton}">
       <Setter Property="Height" Value="30"/><Setter Property="Width" Value="36"/><Setter Property="FontSize" Value="11"/>
     </Style>
@@ -276,17 +338,9 @@
     </DockPanel>
   </Border>
   <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,2,7,2" shell:WindowChrome.IsHitTestVisibleInChrome="True">
-    <Button Name="MinimizeDesktop" Style="{StaticResource CaptionAction}" ToolTip="最小化" AutomationProperties.Name="最小化"><Path Style="{StaticResource CaptionStroke}" Data="M3 8 H13"/></Button>
-    <Button Name="MaximizeDesktop" Style="{StaticResource CaptionAction}" ToolTip="最大化" AutomationProperties.Name="最大化">
-      <Grid Width="16" Height="16">
-        <Rectangle Name="CaptionSquare" Width="11" Height="11" RadiusX="3" RadiusY="3" StrokeThickness="1.45" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" UseLayoutRounding="False"/>
-        <Path Name="CaptionRestore" Visibility="Collapsed" Style="{StaticResource CaptionStroke}" Data="M5.5 4 Q5.5 2 8 2 H11.5 Q14 2 14 4.5 V8 Q14 10.5 12 10.5 M4.5 5.5 H8 Q10.5 5.5 10.5 8 V11.5 Q10.5 14 8 14 H4.5 Q2 14 2 11.5 V8 Q2 5.5 4.5 5.5 Z"/>
-      </Grid>
-    </Button>
-    <Button Name="HideDesktop" Style="{StaticResource CaptionClose}" ToolTip="收起到托盘" AutomationProperties.Name="收起到托盘">
-      <Path Style="{StaticResource CaptionStroke}" Data="M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5"/>
-
-    </Button>
+    <Button Name="MinimizeDesktop" Style="{StaticResource CaptionAction}" ToolTip="最小化" AutomationProperties.Name="最小化" ContentTemplate="{StaticResource CaptionMinimizeIcon}"/>
+    <Button Name="MaximizeDesktop" Style="{StaticResource CaptionAction}" ToolTip="最大化" AutomationProperties.Name="最大化" ContentTemplate="{StaticResource CaptionMaximizeIcon}"/>
+    <Button Name="HideDesktop" Style="{StaticResource CaptionClose}" ToolTip="收起到托盘" AutomationProperties.Name="收起到托盘" ContentTemplate="{StaticResource CaptionCloseIcon}"/>
   </StackPanel>
   <Border Name="Sidebar" shell:WindowChrome.IsHitTestVisibleInChrome="True" Grid.Row="1" Width="164" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Background="#20FFFFFF" Padding="10,13,10,12" ClipToBounds="True">
     <Grid Name="NavHost">
@@ -413,10 +467,10 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <DockPanel Margin="0,0,0,12">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"><Button Name="ReadAloud" Content="&#xE767;" Style="{StaticResource IconButton}" ToolTip="朗读" AutomationProperties.Name="朗读"/><Button Name="NewSnip" Content="&#xE722;" Style="{StaticResource IconButton}" ToolTip="截图翻译" AutomationProperties.Name="截图翻译"/><Button Name="Copy" Content="&#xE8C8;" Style="{StaticResource IconButton}" ToolTip="复制译文" AutomationProperties.Name="复制译文"/></StackPanel>
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <DockPanel VerticalAlignment="Center">
             <TextBlock Style="{StaticResource Title}" Text="最近片段" VerticalAlignment="Center"/>
-            <TextBlock Name="Direction" VerticalAlignment="Center" Margin="12,5,0,0" Style="{StaticResource Hint}"/>
-          </StackPanel>
+            <TextBlock Name="Direction" VerticalAlignment="Center" Margin="12,5,0,0" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+          </DockPanel>
         </DockPanel>
         <ContentControl Grid.Row="1" Style="{StaticResource RaisedCard}" Padding="3" Margin="2,0,5,0"><ScrollViewer Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="15,12" PanningMode="VerticalOnly"><StackPanel Name="Paper"/></ScrollViewer></ContentControl>
         <DockPanel Grid.Row="2" Margin="0,10,0,0"><Button Name="Send" DockPanel.Dock="Right" Style="{StaticResource FlowAction}" Content="追问"/>
@@ -513,7 +567,16 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
                   <TextBlock Text="主题" Style="{StaticResource GroupTitle}"/>
-                  <CheckBox Name="RhineTheme" Content="莱茵生命" ToolTip="默认开启。切换可预览，保存后记住选择。仅改变主窗口和关于页面。"/>
+                  <WrapPanel>
+                    <CheckBox Name="RhineTheme" Content="莱茵生命" ToolTip="默认开启。切换可预览，保存后记住选择。仅改变主窗口和关于页面。"/>
+                    <Button Name="ReplayBoot" Style="{DynamicResource QuickAction}" VerticalAlignment="Center" Margin="11,0,0,0" Padding="6,4" Visibility="Collapsed"
+                            IsEnabled="{DynamicResource RhineControlsMotion}" ToolTip="重播开机动画，可按 Esc 跳过" AutomationProperties.Name="重播开机动画">
+                      <StackPanel Orientation="Horizontal">
+                        <Path Data="M1,1 L10,6 1,11 Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center" Margin="1,0,6,0"/>
+                        <TextBlock Text="重播开机动画" FontSize="12"/>
+                      </StackPanel>
+                    </Button>
+                  </WrapPanel>
                   <TextBlock Text="暖白档案室与暗色学习卡片。翻译浮窗保持原样。" Style="{StaticResource Hint}" Margin="0,6,0,2" TextWrapping="Wrap"/>
                 </StackPanel>
                 <Grid Name="RhineSwatch" Grid.Column="1" Margin="14,0,0,0" Width="132" Height="80" VerticalAlignment="Center" Background="#EEEAE4" ClipToBounds="True" IsHitTestVisible="False">
@@ -530,6 +593,27 @@
               <TextBlock Text="主窗口" Style="{StaticResource GroupTitle}"/>
               <CheckBox Name="DesktopGlass" Content="磨砂背景"/>
               <CheckBox Name="DesktopMotion" Content="页面切换动效"/>
+              <CheckBox Name="UiSounds" Content="界面音效" ToolTip="控制启动、切换和操作提示音，朗读音量保持不变。"/>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="43"/><ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="音量" Style="{DynamicResource Hint}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <Slider Grid.Column="1" Name="UiSoundVolume" Template="{StaticResource AudioLevel}" Height="30" Cursor="Hand"
+                        Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="10"
+                        IsMoveToPointEnabled="True" IsEnabled="{Binding IsChecked,ElementName=UiSounds}" FocusVisualStyle="{x:Null}"
+                        AutomationProperties.Name="界面音效音量" ToolTip="方向键微调，拖动松开后试听"/>
+                <TextBlock Grid.Column="2" Text="{Binding ElementName=UiSoundVolume,Path=Value,StringFormat={}{0:0}%}"
+                           Style="{DynamicResource Hint}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                <Button Grid.Column="3" Name="PreviewUiSound" Style="{DynamicResource Quiet}" Padding="6,4" Margin="8,0,0,0"
+                        AutomationProperties.Name="试听界面音效" ToolTip="每次点击换一种操作音效，拖动音量后重听当前声音">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Data="M1,5 V9 M4,2 V12 M7,0 V14 M10,4 V10 M13,6 V8" StrokeThickness="1.4"
+                          Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBlock Text="试听" FontSize="12" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+              </Grid>
             </StackPanel></Border>
           </StackPanel>
           <StackPanel Name="SectionSpeech" Visibility="Collapsed">
@@ -725,10 +809,10 @@
           <Button Name="RecentContinue" Content="继续追问" Style="{StaticResource FlowAction}" Padding="12,6" Margin="0,0,8,0"/>
           <Button Name="BackFromRecent" Content="返回列表" Padding="12,6"/>
         </StackPanel>
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <DockPanel VerticalAlignment="Center">
           <TextBlock Name="RecentHeading" Text="翻译详情" Style="{StaticResource Title}" VerticalAlignment="Center"/>
-          <TextBlock Name="RecentDetailTitle" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" Margin="12,5,0,0"/>
-        </StackPanel>
+          <TextBlock Name="RecentDetailTitle" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="12,5,0,0"/>
+        </DockPanel>
       </DockPanel>
       <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0" Padding="4">
         <Grid>
@@ -742,10 +826,10 @@
         <TextBlock Name="RecentInfo" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
         <Expander Name="RecentLocations" Header="文本块位置" Visibility="Collapsed" Margin="0,3,0,0">
           <Expander.Template><ControlTemplate TargetType="Expander"><StackPanel>
-            <ToggleButton x:Name="HeaderToggle" HorizontalAlignment="Left" Cursor="Hand" FontSize="12" Foreground="{StaticResource Muted}" Content="{TemplateBinding Header}"
+            <ToggleButton x:Name="HeaderToggle" HorizontalAlignment="Left" Cursor="Hand" FontSize="12" Foreground="{DynamicResource Muted}" Content="{TemplateBinding Header}"
                           IsChecked="{Binding IsExpanded,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}">
               <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><DockPanel Background="Transparent" MinHeight="24">
-                <Path x:Name="Arrow" DockPanel.Dock="Right" Margin="7,1,0,0" VerticalAlignment="Center" Data="M0,0 L4,4 8,0" Stroke="#50635C" StrokeThickness="1.5" RenderTransformOrigin=".5,.5"><Path.RenderTransform><RotateTransform/></Path.RenderTransform></Path>
+                <Path x:Name="Arrow" DockPanel.Dock="Right" Margin="7,1,0,0" VerticalAlignment="Center" Data="M0,0 L4,4 8,0" Stroke="{DynamicResource Muted}" StrokeThickness="1.5" RenderTransformOrigin=".5,.5"><Path.RenderTransform><RotateTransform/></Path.RenderTransform></Path>
                 <ContentPresenter VerticalAlignment="Center"/></DockPanel></ControlTemplate></ToggleButton.Template>
             </ToggleButton>
             <ContentPresenter x:Name="ExpandSite" Visibility="Collapsed" Margin="0,2,0,0"/>
@@ -1070,17 +1154,25 @@
                 </DockPanel>
                 <ListBox Name="PracticeMode" Style="{StaticResource PracticeSelector}" ItemContainerStyle="{StaticResource PracticeModeItem}" Margin="-3,0" Height="72" AutomationProperties.Name="模式">
                   <ListBox.Template><ControlTemplate TargetType="ListBox"><ItemsPresenter/></ControlTemplate></ListBox.Template>
+                  <ListBox.ItemsPanel><ItemsPanelTemplate>
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions></Grid>
+                  </ItemsPanelTemplate></ListBox.ItemsPanel>
                     <ListBoxItem Content="轻量"><ListBoxItem.Tag><PathGeometry Figures="M3,19 L13,9 M6,16 Q4,12 8,8 Q12,4 19,3 Q19,10 15,14 L11,14 L12,16 Q9,18 6,16 Z"/></ListBoxItem.Tag></ListBoxItem>
                     <ListBoxItem Content="标准"><ListBoxItem.Tag><PathGeometry Figures="M11,6 Q7,3 2,5 L2,17 Q7,15 11,18 Q15,15 20,17 L20,5 Q15,3 11,6 V18 M5,9 H8 M14,9 H17"/></ListBoxItem.Tag></ListBoxItem>
                     <ListBoxItem Content="深度"><ListBoxItem.Tag><PathGeometry Figures="M2,7 L11,2.5 L20,7 L11,11.5 Z M2,11.5 L11,16 L20,11.5 M2,16 L11,20.5 L20,16"/></ListBoxItem.Tag></ListBoxItem>
                     <ListBoxItem Content="自定义"><ListBoxItem.Tag><PathGeometry Figures="M3,7 H6 M11,7 H19 M3,15 H11 M16,15 H19 M6,7 A2.5,2.5 0 1 0 11,7 A2.5,2.5 0 1 0 6,7 M11,15 A2.5,2.5 0 1 0 16,15 A2.5,2.5 0 1 0 11,15"/></ListBoxItem.Tag></ListBoxItem>
                 </ListBox>
-                <TextBlock Name="PracticeNote" Margin="1,12,0,3" FontSize="12.5" TextWrapping="Wrap" LineHeight="20" Foreground="{StaticResource Muted}"/>
-                <StackPanel Name="PracticeRows">
+                <Grid Name="PracticeNoteArea" Margin="1,12,0,3" TextElement.FontSize="12.5">
+                  <TextBlock Name="PracticeNoteMeasure" Visibility="Hidden" TextWrapping="Wrap" LineHeight="20"/>
+                  <TextBlock Name="PracticeNote" TextWrapping="Wrap" LineHeight="20" Foreground="{StaticResource Muted}"/>
+                </Grid>
+                <StackPanel Name="PracticeGroupFrame" ClipToBounds="True">
                   <DockPanel Name="PracticeGroupSlot" Margin="0,13,0,0">
                     <TextBlock Width="90" VerticalAlignment="Center" FontSize="13" Text="每组词数"/>
                     <ListBox Name="PracticeGroup" Style="{StaticResource PracticeSelector}" AutomationProperties.Name="每组词数"><ListBoxItem Content="5 词"/><ListBoxItem Content="10 词"/><ListBoxItem Content="15 词"/></ListBox>
                   </DockPanel>
+                </StackPanel>
+                <StackPanel Name="PracticeCustomFrame" ClipToBounds="True">
                   <DockPanel Name="PracticeQuizSlot" Margin="0,13,0,0">
                     <TextBlock Width="90" VerticalAlignment="Center" FontSize="13" Text="语境选义"/>
                     <ListBox Name="PracticeQuiz" Style="{StaticResource PracticeSelector}" AutomationProperties.Name="语境选义"><ListBoxItem Content="关闭"/><ListBoxItem Content="薄弱词"/><ListBoxItem Content="全部词"/></ListBox>
@@ -1089,6 +1181,8 @@
                     <TextBlock Width="90" VerticalAlignment="Center" FontSize="13" Text="拼写范围"/>
                     <ListBox Name="PracticeSpell" Style="{StaticResource PracticeSelector}" AutomationProperties.Name="拼写范围"><ListBoxItem Content="关闭"/><ListBoxItem Content="重点抽查"/><ListBoxItem Content="全部词"/></ListBox>
                   </DockPanel>
+                </StackPanel>
+                <StackPanel Name="PracticeCueFrame" ClipToBounds="True">
                   <DockPanel Name="PracticeCueSlot" Margin="0,13,0,0">
                     <TextBlock Width="90" VerticalAlignment="Center" FontSize="13" Text="拼写提示"/>
                     <ListBox Name="PracticeCue" Style="{StaticResource PracticeSelector}" AutomationProperties.Name="拼写提示"><ListBoxItem Content="看语境"/><ListBoxItem Content="看释义"/><ListBoxItem Content="听发音"/></ListBox>
@@ -1191,7 +1285,13 @@
             <Border Name="StudyChoicesFrame" ClipToBounds="True">
               <StackPanel Name="StudyChoices">
             <TextBlock Name="StudyQuizTitle" Text="选择词义" Style="{StaticResource Hint}" Margin="4,6,0,8"/>
-            <UniformGrid Name="StudyQuizOptions" Columns="2" Margin="-4,0"/>
+            <Grid Name="StudyQuizOptions" Margin="-4,0">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+              </Grid.RowDefinitions>
+            </Grid>
               </StackPanel>
             </Border>
           </StackPanel>
