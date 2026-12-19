@@ -35,9 +35,12 @@ namespace Pisces
                 source.SelectedText=String.Empty;
                 source.Focus();
             });
-            Click("HomeCopy",delegate {
-                if(WorkbenchMatchesInput && workbenchReading.Result!=null)
-                    SetWorkbenchFeedback(CopyText(workbenchReading.Result.Plain));
+            Click("HomeCopy",async delegate {
+                if(!WorkbenchMatchesInput || workbenchReading.Result==null)return;
+                var translation=workbenchReading.Result;
+                var message=CopySelection.Message(await CopyText(translation.Plain));
+                if(message!=null && WorkbenchMatchesInput && workbenchReading.Result==translation)
+                    SetWorkbenchFeedback(message);
             });
             Click("HomeDetail",delegate {
                 if(!WorkbenchMatchesInput || workbenchReading.Result==null)return;
@@ -111,7 +114,8 @@ namespace Pisces
             grammar.HorizontalAlignment=dense?HorizontalAlignment.Right:HorizontalAlignment.Left;
             grammar.VerticalAlignment=VerticalAlignment.Top;
             grammar.Margin=dense?new Thickness(0,0,31,0):new Thickness(0,3,0,0);
-            double max=narrow?145:Math.Min(145,Math.Max(96,Math.Round(pair.ActualWidth*.21)));
+            double max=narrow?145:Math.Min(276,Math.Max(96,Math.Round(pair.ActualWidth*.21)));
+            max=Math.Min(max,145+Math.Max(0,scroll.ActualHeight-570)*.42);
             double height=Math.Max(50,Math.Min(max,Math.Floor(scroll.ActualHeight-(shortView?119:dense?131:165))));
             Part<TextBox>("HomeSource").Height=Part<TextBox>("HomeOutput").Height=height;
             if(switched && narrow && workbenchResultReady && !source.IsKeyboardFocusWithin)

@@ -1,4 +1,4 @@
-﻿param([switch]$QuizLayout,[switch]$UiAudio,[switch]$NativeEdges,[switch]$WorkspaceFlow,[switch]$RhineTheme,[switch]$RhineFlow,[ValidateSet('play','background','recent','handoff','skip','key','minimize','tray','classic','reduced','settings')][string]$LaunchCase,[string]$ProductPath=(Join-Path (Split-Path -Parent $PSScriptRoot) "Pisces.exe"),[string]$Images)
+﻿param([switch]$LargeLayout,[switch]$QuizLayout,[switch]$UiAudio,[switch]$NativeEdges,[switch]$WorkspaceFlow,[switch]$RhineTheme,[switch]$RhineFlow,[ValidateSet('play','background','recent','handoff','skip','key','minimize','tray','classic','reduced','settings')][string]$LaunchCase,[string]$ProductPath=(Join-Path (Split-Path -Parent $PSScriptRoot) "Pisces.exe"),[string]$Images)
 # Run under Windows PowerShell STA. Never use the live vocabulary for simulated answers.
 $ErrorActionPreference='Stop'
 if($NativeEdges){
@@ -53,13 +53,15 @@ foreach($word in 'attach','shelter','adopt','quiet','detail','letter'){
 function Part($n){$w.Content.FindName($n)}
 function Push($n){
  $btn=Part $n
- if(!$btn.IsVisible -or !$btn.IsEnabled){throw "not available $n"}
+ if(!$btn.IsVisible -or !$btn.IsEnabled){throw "not available $n (visible=$($btn.IsVisible) enabled=$($btn.IsEnabled) window=$($w.WindowState) page=$(Read-Field studyPage) nav=$(Read-Field navCurrent))"}
  $btn.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
 }
 function Picture($name){
  if(!$Images){return}
  $view=$w.Content
- $bm=[Windows.Media.Imaging.RenderTargetBitmap]::new([int]$view.ActualWidth,[int]$view.ActualHeight,96,96,[Windows.Media.PixelFormats]::Pbgra32)
+ $dpi=[Windows.Media.VisualTreeHelper]::GetDpi($view)
+ $bm=[Windows.Media.Imaging.RenderTargetBitmap]::new([math]::Ceiling($view.ActualWidth*$dpi.DpiScaleX),[math]::Ceiling($view.ActualHeight*$dpi.DpiScaleY),
+    $dpi.PixelsPerInchX,$dpi.PixelsPerInchY,[Windows.Media.PixelFormats]::Pbgra32)
  $bm.Render($view)
  $enc=[Windows.Media.Imaging.PngBitmapEncoder]::new()
  $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bm))
@@ -142,6 +144,148 @@ function Check-Visible($name,$parent){
     throw "$name clipped in $parent at $p"
  }
 }
+function Check-RecallLayout {
+ # A layout clip on the stack can cut off the dial and prompt even when
+ # their transformed bounds are entirely inside the scroll viewport.
+ $card=Part StudyCardRoot
+ $clip=[Windows.Media.VisualTreeHelper]::GetClip($card)
+ if($clip){throw "Unexpected recall card clip $($clip.Bounds) in $($w.WindowState) at $($w.ActualWidth)x$($w.ActualHeight)"}
+ Check-Visible StudyHeroWord StudyCardScroll
+ Check-Visible StudyFlashHeader StudyCardScroll
+ Check-Visible StudyContextFrame StudyCardScroll
+ $hero=Part StudyHeroWord
+ if($hero.FontFamily.Source -notmatch 'HarmonyOS Sans' -or $hero.FontWeight -ne [Windows.FontWeights]::Bold){throw 'Study heading lost its display face'}
+ $px=[Windows.Media.VisualTreeHelper]::GetDpi($hero).DpiScaleY*(Part Workspace).LayoutTransform.Value.M22
+ foreach($part in 'StudyFlashHeader','StudyContextFrame'){
+   $y=(Part $part).RenderTransform.Value.OffsetY*$px
+   if([Math]::Abs($y-[Math]::Round($y)) -gt .001){throw "Fractional resting frame on $part at $px"}
+ }
+ if($RhineTheme -and !(Read-Field studyScope).IsVisible){throw 'Missing recall dial'}
+}
+function Test-LargeLayout {
+ # Logical sizes. 2560 x 1440 at 150% is a 3840 x 2160 desktop.
+ $w.Width=2560;$w.Height=1440
+ Wait-Render 550
+ if($w.ActualWidth -lt 2559 -or $w.ActualHeight -lt 1439){throw 'LargeLayout requires a desktop supporting a 2560 x 1440 DIP window'}
+ Check-Visible HomeTranslate HomeScroll
+ if((Part HomeScroll).ScrollableHeight -gt 1){throw 'unnecessary workbench scroll'}
+ Picture desk
+ Push OpenStudy
+ Wait-Render 770
+ foreach($size in @(@(2560,1440),@(1920,1080),@(852,630),@(1910,630),@(1280,800),@(2560,1440))){
+   $w.Width=$size[0];$w.Height=$size[1]
+   Wait-Render 760
+   $scroll=Part StudyDashScroll
+   $body=Part StudyDashBody
+   $zoom=(Part Workspace).LayoutTransform.Value.M11
+   if([Windows.Media.TextOptions]::GetTextFormattingMode((Part StudyQueueText)) -ne 'Ideal'){throw "wrong text metrics after resize to $size"}
+   $records=(Part StudyDetailsFrame).IsVisible
+   "dashboard $size scale=$zoom width=$($body.ActualWidth) scroll=$($scroll.ScrollableHeight) records=$records"
+   Picture "dash-$($size[0])"
+   Check-Visible StartStudyCards StudyDashScroll
+   if($size[0] -eq 2560){
+     if(!$records -or $body.ActualWidth -lt .82*$scroll.ActualWidth -or $zoom -lt 1.4){throw '4K dashboard too small'}
+     if($scroll.ScrollableHeight -gt 1){throw 'unnecessary dashboard scroll'}
+     Check-Visible StudyMemoryCard StudyDashScroll
+     Check-Visible StudyForecastCard StudyDashScroll
+     if([Windows.Controls.Grid]::GetColumn((Part StudyMemoryCard)) -ne 1){throw 'charts not paired'}
+   }
+   if($size[1] -eq 630 -and ($zoom -ne 1 -or $records)){throw 'short window must retain standard sizing'}
+ }
+ Push StartStudyCards
+ Wait-Render 750
+ Check-RecallLayout
+ $wordSize=(Part StudyHeroWord).FontSize
+ if($RhineTheme -and ($wordSize -lt 55 -or (Part StudyCardRoot).ActualWidth -lt 750)){throw 'small recall card'}
+ Picture recall
+ # Maximizing adds native frame insets and changes the workspace zoom.
+ # A normal 2560 x 1440 window alone misses the 150% rounding regression.
+ $opacity=$w.Opacity
+ try {
+   $w.Opacity=0.01
+   $w.WindowState='Maximized'
+   Wait-Render 700
+   if($w.WindowState -ne 'Maximized'){throw 'window did not maximize'}
+   Check-RecallLayout
+   Picture recall-maximized
+ } finally {
+   $w.WindowState='Normal'
+   Wait-Render 550
+   $w.Opacity=$opacity
+ }
+ Check-RecallLayout
+ Push StudyRevealBtn
+ Wait-Render 680
+ Check-Visible StudyRateGood StudyCardFooter
+ if((Part StudyHeroWord).FontSize -ne $wordSize){throw 'headword resized on reveal'}
+ Picture answer
+ Push ExitStudySession
+ Wait-Render 690
+ foreach($size in @(@(1920,1080),@(2560,1392),@(2560,1440))){
+   $w.Width=$size[0];$w.Height=$size[1];Wait-Render 590
+   Check-Visible ResumeLesson StudyDashScroll
+   Check-Visible StudyMemoryCard StudyDashScroll
+   if((Part StudyDashScroll).ScrollableHeight -gt 1){throw "paused dashboard overflow at $size"}
+ }
+ Picture paused
+ Push PracticeToggle
+ Wait-Render 610
+ Picture options
+ Push PracticeDone
+ Wait-Render 290
+ Push StartStudyQuiz
+ Wait-Render 700
+ $options=Part StudyQuizOptions
+ $options.Children[3].Content.Children[1].Text='自然状态的，未加工的；生的；未经分析的，原始的；生疏无知的，未经训练的'
+ Wait-Render 130
+ Check-Visible StudyQuizOptions StudyCardScroll
+ if((Part StudyCardScroll).ScrollableHeight -gt 1){throw 'wrapped quiz options overflow'}
+ Picture quiz
+ Push ExitStudySession
+ Wait-Render 550
+ Push StartStudySpell
+ Wait-Render 630
+ Check-Visible StudySpellInput StudyCardScroll
+ Picture spell
+ Push ExitStudySession
+ Wait-Render 630
+ if(!(Part StudyDetailsFrame).IsVisible){throw 'records unavailable with paused session'}
+ Push StudyDetailsToggle
+ Wait-Render 350
+ $w.Width=1900;$w.Height=1040;Wait-Render 200
+ $w.Width=2560;$w.Height=1440;Wait-Render 300
+ if((Part StudyDetailsFrame).IsVisible){throw 'resizing discarded manual collapse'}
+ Push StudyDetailsToggle
+ Wait-Render 550
+ Check-Visible StudyMemoryCard StudyDashScroll
+ Push OpenVocabBook
+ Wait-Render 650
+ Check-Visible VocabViewport StudyVocab
+ Picture vocab
+ Push BackFromVocab
+ Wait-Render 430
+ foreach($tab in 'OpenRecent','OpenUsage','Config'){
+   Push $tab
+   Wait-Render 720
+   switch($tab){
+     OpenRecent {Check-Visible RecentOverview RecentPanel}
+     OpenUsage {Check-Visible TrendHost UsageOverview}
+     Config {Check-Visible SettingsFooter SettingsPanel}
+   }
+   Picture $tab
+ }
+ (Part TabAppearance).IsChecked=$true
+ Wait-Render 320
+ (Part RhineTheme).IsChecked=!$RhineTheme
+ Wait-Render 440
+ Check-Visible SettingsFooter SettingsPanel
+ Push Cancel
+ Wait-Render 420
+ if([bool](Read-Field rhineShell) -ne [bool]$RhineTheme){throw 'theme not restored'}
+ if((Part Workspace).LayoutTransform.Value.M11 -ne $zoom){throw 'incorrect scale after preview rollback'}
+ 'PASS responsive desktop, disclosure, recall, reveal, quiz, spelling and resume'
+}
+
 function Test-QuizLayout {
  $w.Width=852;$w.Height=630
  Push OpenStudy
@@ -321,6 +465,23 @@ function Assert-PracticeInk($list){
  }
  if([math]::Abs($ink.Count-$width/4) -gt 3 -or $ink[-1]-$ink[0]+1 -ne $ink.Count){throw "practice selection has a seam or changed width ($($ink.Count) pixels across $width)"}
 }
+function Wait-PracticeFrame($rows){
+ # A low-priority wall clock timer may run after the entire transition.
+ # Interrupt on a rendered intermediate frame, keeping a timeout for stalled clocks.
+ $gate=[Windows.Threading.DispatcherFrame]::new()
+ $timeout=[Windows.Threading.DispatcherTimer]::new()
+ $timeout.Interval=[TimeSpan]::FromMilliseconds(700)
+ $timeout.add_Tick({$gate.Continue=$false})
+ $render=[EventHandler]{if($rows.Opacity -ge .25){$gate.Continue=$false}}
+ [Windows.Media.CompositionTarget]::add_Rendering($render)
+ try{
+   $timeout.Start()
+   [Windows.Threading.Dispatcher]::PushFrame($gate)
+ }finally{
+   $timeout.Stop()
+   [Windows.Media.CompositionTarget]::remove_Rendering($render)
+ }
+}
 function Test-PracticeSwitch([bool]$motion){
  $mode=Part PracticeMode
  $frame=Part PracticeCustomFrame
@@ -333,9 +494,9 @@ function Test-PracticeSwitch([bool]$motion){
  $bottom=$box.ActualHeight-$cue.TranslatePoint($zero,$box).Y
  $start=$box.ActualHeight
  $mode.SelectedIndex=3
- Wait-Render 80
+ if($motion){Wait-PracticeFrame $frame}else{Wait-Render 80}
  if($motion){
-   if($frame.Opacity -le 0 -or $frame.Opacity -ge 1 -or $box.ActualHeight -le $start){throw 'custom rows did not open progressively'}
+   if($frame.Opacity -le 0 -or $frame.Opacity -ge 1 -or $box.ActualHeight -le $start){throw "custom rows did not open progressively (opacity=$($frame.Opacity) heights=$start/$($box.ActualHeight))"}
    if((Part PracticeQuizSlot).OpacityMask -or (Part PracticeSpellSlot).OpacityMask){throw 'independent row scan during selection'}
    if([Math]::Abs($box.ActualHeight-$cue.TranslatePoint($zero,$box).Y-$bottom) -gt 1){throw 'cue detached from panel edge'}
    Assert-PracticeInk $mode
@@ -818,9 +979,11 @@ try{
    if($roundtrip.RhineTheme -ne $choice){throw 'saved theme preference lost'}
  }
  $pref.RhineTheme=($RhineTheme -or $RhineFlow)
+ if($LargeLayout){$w.WindowStartupLocation="Manual";$w.Left=-5500;$w.Top=0;$w.ShowActivated=$false;$w.ShowInTaskbar=$false;$pref.UiSounds=$false}
  'PASS new install, old settings, preview migration and saved appearance'
  Show-Desktop
  if(Read-Field boot){$t.GetMethod('CloseBoot',$f).Invoke($w,$null)}
+ if($LargeLayout){Test-LargeLayout;return}
  if($QuizLayout){Test-QuizLayout;return}
  if($RhineFlow){Test-RhineFlow;return}
  if($WorkspaceFlow){Test-WorkspaceFlow;return}

@@ -29,7 +29,7 @@
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <Grid Name="LogoColumn">
       <Rectangle Name="HeadAxis" Fill="#B5161713" Width="1" HorizontalAlignment="Left" IsHitTestVisible="False"/>
-      <Viewbox Name="LogoBox" HorizontalAlignment="Center" VerticalAlignment="Center" Cursor="Hand" ToolTip="关于 Pisces" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+      <Viewbox Name="LogoBox" TextOptions.TextFormattingMode="Ideal" HorizontalAlignment="Center" VerticalAlignment="Center" Cursor="Hand" ToolTip="关于 Pisces" shell:WindowChrome.IsHitTestVisibleInChrome="True">
         <Grid Height="54" Width="199" Background="Transparent">
           <Image Source="{StaticResource Symbol}" Width="46" Height="54" HorizontalAlignment="Left"/>
           <StackPanel Name="RhineName" HorizontalAlignment="Left" Margin="62,-5,0,0">

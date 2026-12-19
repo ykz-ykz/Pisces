@@ -1,5 +1,9 @@
 # Pisces 项目致谢
 
+## 界面字体
+
+Pisces 的英文标题和学习卡片使用华为提供的 [HarmonyOS Sans](https://developer.huawei.com/consumer/cn/doc/design-guides/font-0000001828772001)。Copyright 2021-2025 Huawei Device Co., Ltd. All Rights Reserved. 字体适用 HarmonyOS Sans Fonts License Agreement，全文见「开源许可」。
+
 ## 界面与动效参考
 
 「莱茵生命」主题的视觉与动效灵感来自鹰角网络《明日方舟》的莱茵生命系列宣传片。感谢原作美术与动效团队。

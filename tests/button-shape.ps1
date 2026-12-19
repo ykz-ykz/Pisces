@@ -2,7 +2,7 @@ param([string]$ProductPath)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework
 $app=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $ProductPath).Path))
-$g=[Windows.Markup.XamlReader]::Load($app.GetManifestResourceStream('Pisces.Reader.xaml'))
+$g=$app.GetType('Pisces.LensWindow').GetMethod('ReadWorkspace',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,$null)
 $b=$g.FindName('HomeTranslate')
 foreach($enabled in $false,$true){
  $b.IsEnabled=$enabled
@@ -10,7 +10,7 @@ foreach($enabled in $false,$true){
  $b.Measure($size)
  $b.Arrange([Windows.Rect]::new($size))
  $b.UpdateLayout()
- foreach($scale in 1,1.25,1.5,2){
+ foreach($scale in 1,1.25,1.5,1.75,2){
   $w=[int]($scale*$b.ActualWidth)
   $h=[int]($scale*$b.ActualHeight)
   $bmp=[Windows.Media.Imaging.RenderTargetBitmap]::new($w,$h,96*$scale,96*$scale,[Windows.Media.PixelFormats]::Pbgra32)

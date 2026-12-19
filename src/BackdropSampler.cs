@@ -27,6 +27,7 @@ namespace Pisces
         static readonly object filterGate=new object();
         static readonly HashSet<IntPtr> excludedWindows=new HashSet<IntPtr>();
         static readonly Dictionary<IntPtr,bool> duplicateExclusions=new Dictionary<IntPtr,bool>();
+        static readonly Dictionary<IntPtr,long> exclusionRetry=new Dictionary<IntPtr,long>();
         static readonly Dictionary<IntPtr,bool> primaryWindows=new Dictionary<IntPtr,bool>();
         static volatile int filterVersion;
         // All samplers acquire and release the native runtime on GlassCaptureThread.
@@ -58,9 +59,31 @@ namespace Pisces
         static void ApplyDuplicationExclusion(IntPtr hwnd,bool primary)
         {
             bool exclude=GlassQuality.DuplicateDisplay(primary), previous;
-            if(duplicateExclusions.TryGetValue(hwnd,out previous) && previous==exclude)return;
-            DesktopDuplication.Exclude(hwnd,exclude);
+            if(duplicateExclusions.TryGetValue(hwnd,out previous) && previous==exclude){
+                exclusionRetry.Remove(hwnd);
+                return;
+            }
+            long retry;
+            if(exclude && exclusionRetry.TryGetValue(hwnd,out retry) && System.Diagnostics.Stopwatch.GetTimestamp()<retry)return;
+            if(!DesktopDuplication.Exclude(hwnd,exclude)){
+                if(exclude)exclusionRetry[hwnd]=System.Diagnostics.Stopwatch.GetTimestamp()+System.Diagnostics.Stopwatch.Frequency*3;
+                exclude=false;
+            }else exclusionRetry.Remove(hwnd);
             duplicateExclusions[hwnd]=exclude;
+        }
+        // Check what Windows actually accepted, including during asynchronous
+        // viewer policy changes. Never feed a picture of a popup back into itself.
+        internal static bool CanDuplicate(bool primary)
+        {
+            if(!GlassQuality.DuplicateDisplay(primary))return false;
+            lock(filterGate){
+                foreach(var entry in primaryWindows){
+                    bool excluded;
+                    if(entry.Value==primary && (!duplicateExclusions.TryGetValue(entry.Key,out excluded) || !excluded))
+                        return false;
+                }
+            }
+            return true;
         }
         internal static void RefreshDuplicationExclusion()
         {
@@ -74,6 +97,7 @@ namespace Pisces
             {
                 if(excludedWindows.Remove(hwnd))filterVersion++;
                 duplicateExclusions.Remove(hwnd);
+                exclusionRetry.Remove(hwnd);
                 primaryWindows.Remove(hwnd);
             }
         }

@@ -39,7 +39,24 @@ namespace Pisces
         Drawing.Point? manualOrigin;
         Drawing.Rectangle dragMonitor, dragArea;
         bool pressed, dragging, dragFrames, openReaderOnRelease, previousTap;
-        long lastDragMove;
+        long lastDragMove,lastDragPaint,packetInterval=Stopwatch.Frequency/60;
+        // dmSize and dmDisplayFrequency in DEVMODEW. A monitor can run at a
+        // different refresh rate from the WPF primary render clock.
+        [StructLayout(LayoutKind.Explicit,Size=220)]
+        struct DisplayMode
+        {
+            [FieldOffset(68)] internal ushort Size;
+            [FieldOffset(184)] internal uint Hz;
+        }
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+        static extern bool EnumDisplaySettings(string name,int num,ref DisplayMode mode);
+        static long PacketInterval(Forms.Screen display)
+        {
+            var mode=new DisplayMode{Size=(ushort)Marshal.SizeOf(typeof(DisplayMode))};
+            int hz=EnumDisplaySettings(display.DeviceName,-1,ref mode) && mode.Hz>=30 && mode.Hz<=1000
+                ? Math.Min(240,(int)mode.Hz) : 60;
+            return Stopwatch.Frequency/hz;
+        }
         readonly BubblePanel body;
         readonly ScaleTransform appearanceScale=new ScaleTransform();
         AnimationClock enterClock;
@@ -88,16 +105,21 @@ namespace Pisces
         readonly DispatcherTimer copyFeedback = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
         readonly DispatcherTimer frames = new DispatcherTimer(DispatcherPriority.Input) { Interval=ActiveInterval };
         DispatcherTimer frameClock;
+        bool liveDirect;
+        long directStamp=-1;
         [ThreadStatic] static DispatcherTimer idleFrames;
         [ThreadStatic] static int idleUsers;
         readonly bool transparency, motion;
         HwndSource host;
         IntPtr backdropHandle;
         GlassRenderer glass;
+        GlassComposition direct;
+        bool syncDirect,directFailed;
         WriteableBitmap glassImage;
         Drawing.Rectangle requestedBounds,drawnBounds,dragTile,resizeTile;
         IntPtr sampledMonitor;
-        bool displayUpdateQueued;
+        bool displayUpdateQueued,outputsChanged;
+        DispatcherTimer materialGuard;
         [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd,ref Drawing.Point point);
         [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd,uint flags);
         bool needsUpload;
@@ -108,13 +130,15 @@ namespace Pisces
         static readonly TimeSpan ActiveInterval = TimeSpan.FromMilliseconds(15);
         // Match the quiet capture cadence; hover and drag events have their own input path.
         static readonly TimeSpan IdleInterval = TimeSpan.FromMilliseconds(200);
+        static readonly TimeSpan DirectIdle = TimeSpan.FromMilliseconds(40);
+        static readonly TimeSpan DirectRest = TimeSpan.FromMilliseconds(68);
         bool closing,exitFinished;
         TaskCompletionSource<bool> captureHide;
         internal bool ClosingNow { get { return closing; } }
         string translationToCopy, usageLabel, meterNotice;
         bool showTokenUsage,pointerInside,keyboardNavigation;
 
-        public TranslationBubble(Drawing.Point point, Action expand, Func<string,string> copy,
+        public TranslationBubble(Drawing.Point point, Action expand, Func<string,Task<CopySelection.WriteResult>> copy,
             Func<Reading,CancellationToken,Task<DictionaryEntry>> loadEntry,SpeechPlayback speech=null)
         {
             this.loadEntry=loadEntry;
@@ -134,14 +158,9 @@ namespace Pisces
             motion=SystemParameters.ClientAreaAnimation;
             transparency=GlassQuality.Transparent && !SystemParameters.HighContrast && Convert.ToString(Microsoft.Win32.Registry.GetValue(
                 @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","EnableTransparency",1))!="0";
-            // The glass window only allows grayscale antialiasing. At 16px and below, Ideal
-            // layout places each glyph at its own fractional pixel offset, so repeated CJK
-            // characters render with different stroke weights. Display layout snaps every
-            // glyph to the pixel grid and uses the font's hinting. Large headings and the
-            // scaled atlas opt back into Ideal layout.
-            TextOptions.SetTextFormattingMode(this,TextFormattingMode.Display);
-
-            // Keep text origins on whole device pixels so snapped glyphs stay sharp.
+            if(transparency && GlassQuality.AllowDirect)GlassCaptureThread.Warm(point);
+            // Round the panel geometry while preserving fractional glyph spacing.
+            UiFonts.Apply(this);
             layout=new ReflowGrid(this,1) { Background=Brushes.Transparent, UseLayoutRounding=true };
             var text=new StackPanel { VerticalAlignment=VerticalAlignment.Center };
             var actions=summaryActions=new StackPanel { Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Top,
@@ -165,7 +184,6 @@ namespace Pisces
             loadingDots.IsVisibleChanged+=delegate { AnimateLoadingDots(); };
             text.Children.Add(loadingDots);
             line=Label(HeadlineSize);line.FontWeight=FontWeights.SemiBold;
-            TextOptions.SetTextFormattingMode(line,TextFormattingMode.Ideal);
             line.Inlines.Add(translationRun);
             translationWords=new WordSurface(line,()=>!closing && WordRequested!=null && translationToCopy!=null && !singleWordTitle,QueueWordClick);
             translationWords.SelectableText=translationRun;
@@ -180,7 +198,7 @@ namespace Pisces
             expansionWords=WrapWords(expansionLine);
             expansionWords.Visibility=Visibility.Collapsed;
             text.Children.Add(expansionWords);
-            phonetic=Label(14);phonetic.FontFamily=new FontFamily("Segoe UI, Lucida Sans Unicode");
+            phonetic=Label(14);phonetic.FontFamily=UiFonts.Phonetic;
             phonetic.Inlines.Add(phoneticRun);
             phonetic.Margin=new Thickness(1,1,0,0);
             meter=Label(11);meter.Margin=new Thickness(1,8,0,0);
@@ -218,17 +236,14 @@ namespace Pisces
             }
             body.MouseEnter+=delegate {TrackHover();};
             body.MouseLeave+=delegate {pointerInside=false;UpdateHoverActions();};
-            PreviewKeyDown+=delegate(object sender,KeyEventArgs e) {
+            PreviewKeyDown+=async delegate(object sender,KeyEventArgs e) {
                 if(e.Key==Key.Tab){SetKeyboardNavigation(true);return;}
                 if(e.Key==Key.C && Keyboard.Modifiers==ModifierKeys.Control && !closing && !IsAtlas)
                 {
                     string piece=ActiveSelectedText();
-                    string textToCopy=piece ?? translationToCopy;
-                    if(String.IsNullOrEmpty(textToCopy))return;
-                    string result=copy(textToCopy);
-                    SetMeter(piece!=null && result=="译文已复制" ? "已复制选中文字" : result,false);
-                    copyFeedback.Stop();copyFeedback.Start();
+                    if(String.IsNullOrEmpty(piece ?? translationToCopy) || copy==null)return;
                     e.Handled=true;
+                    if(!e.IsRepeat)await CopyBubbleText(copy,piece);
                 }
             };
             PreviewMouseDown+=delegate {SetKeyboardNavigation(false);};
@@ -323,36 +338,7 @@ namespace Pisces
             ShowLoading();
             SizeChanged+=delegate { Place(); };
             LocationChanged+=delegate { if(!dragging) RefreshGlass(); };
-            ContentRendered+=delegate {
-                if(closing || host==null || firstLayoutReady)return;
-                if(IsVisible && PresentationSource.FromVisual(this)!=null)
-                {
-                    // The first measure can run before WPF connects the HWND. Recompute the
-                    // viewport's inset at the actual monitor DPI before revealing any pixels.
-                    Place();
-                    body.InvalidateArrange();
-                    body.UpdateLayout();
-                }
-                firstLayoutReady=true;
-                if(transparency)
-                {
-                    glass=new GlassRenderer(motion, delegate {
-                        if (!IsVisible) return;
-                        SetFrameClock(frames);
-                        RefreshGlass();
-                    }, PresentGlass);
-                    // Never leave a bubble stuck at Opacity=0 if desktop capture stalls.
-                    var fallbackReveal=new DispatcherTimer(DispatcherPriority.Normal) { Interval=TimeSpan.FromMilliseconds(600) };
-                    fallbackReveal.Tick+=delegate {
-                        fallbackReveal.Stop();
-                        if(revealed || closing || !IsVisible)return;
-                        finish.SetOpaqueMaterial(systemTone);SetInk(systemTone);
-                        RevealMaterial();
-                    };
-                    fallbackReveal.Start();
-                }
-                else RevealMaterial();
-            };
+            ContentRendered+=delegate {ReadyForMaterial();};
             IsVisibleChanged += delegate {
                 if (!IsVisible)
                 {
@@ -361,18 +347,24 @@ namespace Pisces
                     inputHost.AcceptInput(false);
                     previousTap=false;FinishWordClick(false);
                     EndPointer();SetFrameClock(null);finish.StopGlint();
+                    if(materialGuard!=null)materialGuard.Stop();
                     ResetAppearance(0);
+                    CloseDirect();
                     revealed=false;
                     if(glass!=null)glass.Pause();
                     FinishCaptureHide();
                 }
-                else if (!closing && glass != null) { SetFrameClock(frames);RefreshGlass(); }
-                else if(firstLayoutReady && !transparency)RevealMaterial();
+                else if(!closing){
+                    StartMaterial();
+                    if(!firstLayoutReady)Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(ReadyForMaterial));
+                }
             };
             Closed+=delegate {
+                if(materialGuard!=null)materialGuard.Stop();
                 ComponentDispatcher.ThreadFilterMessage-=DragMouseMessage;
                 FinishWordClick(false);
                 CancelPractice();
+                CloseDirect();
                 inputHost.Dispose();
                 if(backdropHandle!=IntPtr.Zero)BackdropSampler.UnregisterPopup(backdropHandle);
                 CloseActions();
@@ -384,6 +376,61 @@ namespace Pisces
                 finish.Surface.Material=null;glassImage=null;
                 FinishCaptureHide();
             };
+        }
+        void ReadyForMaterial()
+        {
+            if(closing || host==null || host.IsDisposed || firstLayoutReady || !IsVisible)return;
+            // WPF can measure the hidden contents before the HWND has its final
+            // monitor DPI. Recompute after layout, before revealing any pixels.
+            if(PresentationSource.FromVisual(this)==null || body.ActualWidth<=0)return;
+            FitToWindow();
+            Place();
+            body.InvalidateArrange();
+            body.UpdateLayout();
+            firstLayoutReady=true;
+            StartMaterial();
+        }
+        void StartMaterial()
+        {
+            if(!transparency){if(firstLayoutReady)RevealMaterial();return;}
+            if(glass==null){
+                glass=new GlassRenderer(motion,RefreshGlass,PresentGlass,
+                    GlassQuality.AllowDirect ? new Func<DesktopDuplication.GlassFrame,bool>(PresentDirect) : null,DirectUnavailable);
+            }
+            glass.Prepare(manualOrigin ?? anchor);
+            if(!firstLayoutReady)return;
+            SetFrameClock(frames);
+            AwaitMaterial();
+            RefreshGlass();
+        }
+        void DirectUnavailable()
+        {
+            // A failed bind applies only to that device generation. Let the
+            // renderer retry after backoff, and bound the lifetime of stale pixels
+            // if both the compositor and CPU capture have become unavailable.
+            directFailed=false;
+            if(closing || !IsVisible || captureHide!=null)return;
+            if(direct!=null)AwaitMaterial();
+            if(frameClock==null)SetFrameClock(IdleClock);
+        }
+        void AwaitMaterial()
+        {
+            // Bound both first reveal and recovery after a disconnected display.
+            // A slow provider must never leave a transparent or stale popup.
+            if(materialGuard==null){
+                materialGuard=new DispatcherTimer(DispatcherPriority.Normal);
+                materialGuard.Tick+=delegate{
+                    materialGuard.Stop();
+                    if(closing || !IsVisible || captureHide!=null)return;
+                    CloseDirect();
+                    finish.SetOpaqueMaterial(systemTone);SetInk(systemTone);
+                    RevealMaterial();
+                    SetFrameClock(frames);
+                };
+            }
+            materialGuard.Stop();
+            materialGuard.Interval=TimeSpan.FromMilliseconds(revealed ? 220 : 550);
+            materialGuard.Start();
         }
         static void ClipScrollOverflow(object sender,ScrollChangedEventArgs e)
         {
@@ -505,7 +552,7 @@ namespace Pisces
                 var point=new Drawing.Point(message.pt_x,message.pt_y);
                 // One paired HWND move per display frame usually suffices. If WPF
                 // misses a frame, the next input packet can still move the window.
-                if(!dragFrames || Stopwatch.GetTimestamp()-lastDragMove>=Stopwatch.Frequency/60)
+                if(!dragFrames || Stopwatch.GetTimestamp()-lastDragMove>=packetInterval)
                 {
                     pendingDragPoint=null;
                     MoveWithCursor(point);
@@ -531,6 +578,12 @@ namespace Pisces
                 var screen = Forms.Screen.FromPoint(cursor);
                 dragMonitor = screen.Bounds;
                 dragArea = screen.WorkingArea;
+                packetInterval=PacketInterval(screen);
+                if(GlassQuality.RenderTier==0)packetInterval=Math.Max(packetInterval,Stopwatch.Frequency/60);
+                if(placementDevice!=screen.DeviceName || placementArea!=dragArea){
+                    double sx,sy;
+                    FitToDisplay(cursor,dragArea,out sx,out sy);
+                }
                 RememberScreen(screen);
             }
             var visible=WithMargin(body.VisibleBounds.Size);
@@ -541,8 +594,11 @@ namespace Pisces
             if(pressed && !dragFrames)
             {
                 dragFrames=true;
-                nextDragPaint=0;
-                GlassStats.Begin();
+                // End the background-only clock before dragging. If the user
+                // pauses with the button held, WPF takes over again immediately.
+                if(glass!=null && glass.FollowDesktop)SetFrameClock(frames);
+                nextDragPaint=lastDragPaint=0;
+                GlassStats.Begin(placementDevice);
                 CompositionTarget.Rendering+=OnDragFrame;
             }
             manualOrigin=placed;
@@ -559,10 +615,28 @@ namespace Pisces
                 body.InvalidateArrange();
                 body.UpdateLayout();
             }
+            // Submit the exact crop with the native move, without waiting for
+            // WPF's next layout. The worker keeps a single latest request.
+            if(dragFrames && glass!=null)PaintDrag();
+        }
+        void PaintDrag()
+        {
+            long now=GlassStats.Now;
+            if(GlassQuality.LimitDrag(placementDevice)){
+                // Mouse input can be ahead of a software WPF renderer. Share
+                // one wall clock between both, without waiting on another render.
+                if(now<nextDragPaint)return;
+                long period=Stopwatch.Frequency/30;
+                long late=now-nextDragPaint;
+                nextDragPaint=now+period-(late<period ? late : 0);
+            }
+            lastDragPaint=now;
+            RefreshGlass();
+            GlassStats.Paint(lastDragPaint,(int)Math.Round(body.VisibleBounds.Width),(int)Math.Round(body.VisibleBounds.Height));
         }
         void OnDragFrame(object sender, EventArgs e)
         {
-            if(pendingDragPoint.HasValue)
+            if(pendingDragPoint.HasValue && Stopwatch.GetTimestamp()-lastDragMove>=packetInterval*3/4)
             {
                 var point=pendingDragPoint.Value;
                 pendingDragPoint=null;
@@ -570,13 +644,9 @@ namespace Pisces
             }
             long stamp=((RenderingEventArgs)e).RenderingTime.Ticks;
             GlassStats.Render(stamp);
-            if(stamp<nextDragPaint)return;
-            long period=TimeSpan.TicksPerSecond/(GlassQuality.Light ? 30 : 90);
-            nextDragPaint=stamp+period-(nextDragPaint==0 ? 0 : (stamp-nextDragPaint)%period);
-            long paintStart=GlassStats.Now;
-            RefreshGlass();
-            GlassStats.Paint(paintStart,(int)Math.Round(body.VisibleBounds.Width),(int)Math.Round(body.VisibleBounds.Height));
-            if(Stopwatch.GetTimestamp()-lastDragMove>Stopwatch.Frequency/12)StopDragFrames();
+            long now=Stopwatch.GetTimestamp();
+            if(glass!=null && now-lastDragPaint>=packetInterval)PaintDrag();
+            if(!pendingDragPoint.HasValue && now-lastDragMove>Stopwatch.Frequency/7)StopDragFrames();
         }
         void StopDragFrames()
         {
@@ -595,10 +665,9 @@ namespace Pisces
             dragTile=Drawing.Rectangle.Empty;
             StopDragFrames();
             if (closing || !IsVisible || glass == null) return;
-            // Return mouse capture immediately. The active timer paints the settled
-            // material at the drop coordinates without holding up button release.
             steadyViewport=Rect.Empty;
             SetFrameClock(frames);
+            if(requestedBounds!=SurfacePixels())RefreshGlass();
         }
         internal void BeginReading(Drawing.Point point, bool loading)
         {
@@ -610,7 +679,7 @@ namespace Pisces
         }
         static TextBlock Label(double size)
         {
-            return new TextBlock { FontSize=size, FontFamily=new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"),
+            return new TextBlock { FontSize=size, FontFamily=UiFonts.Bubble,
                 TextWrapping=TextWrapping.Wrap };
         }
         static Path Glyph(string data)
@@ -689,12 +758,14 @@ namespace Pisces
             host.AddHook(PreventActivation);
             ComponentDispatcher.ThreadFilterMessage+=DragMouseMessage;
             inputHost.Attach(host);
+            if(IsVisible && !firstLayoutReady)Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(ReadyForMaterial));
             Place();
         }
         IntPtr PreventActivation(IntPtr hwnd,int msg,IntPtr a,IntPtr b,ref bool handled)
         {
             if(msg==0x0021){handled=true;return new IntPtr(3);}
-            if(msg==0x007e || msg==0x02e0) QueueDisplayUpdate(); // WM_DISPLAYCHANGE, WM_DPICHANGED
+            if(msg==0x007e)outputsChanged=true; // WM_DISPLAYCHANGE
+            if(msg==0x007e || msg==0x02e0)QueueDisplayUpdate(); // also WM_DPICHANGED
             return IntPtr.Zero;
         }
         protected override void OnDpiChanged(DpiScale oldDpi,DpiScale newDpi)
@@ -711,6 +782,7 @@ namespace Pisces
                 displayUpdateQueued=false;
                 if(closing || host==null || host.IsDisposed) return;
                 ResetGlass();
+                FitToWindow();
                 aboveAnchor=null;
                 dragMonitor=Drawing.Rectangle.Empty;
                 body.InvalidateArrange();
@@ -720,14 +792,19 @@ namespace Pisces
         }
         void ResetGlass()
         {
+            directFailed=false;
             sampledMonitor=MonitorFromWindow(host.Handle,2);
-            if(glass!=null) glass.DisplayChanged();
+            if(glass!=null){
+                glass.DisplayChanged(outputsChanged);
+                if(IsVisible && firstLayoutReady)AwaitMaterial();
+            }
+            outputsChanged=false;
             requestedBounds=Drawing.Rectangle.Empty;
             dragTile=Drawing.Rectangle.Empty;
             resizeTile=Drawing.Rectangle.Empty;
             steadyViewport=Rect.Empty;
             stableFrames=0;
-            if(frameClock!=null)SetFrameClock(frames);
+            if(frameClock!=null || liveDirect)SetFrameClock(frames);
         }
         void Place()
         {
@@ -788,8 +865,28 @@ namespace Pisces
         }
         // Quiet bubbles wake together on their UI dispatcher, so nearby views can
         // share a single exclusion-filtered capture. The last subscriber stops it.
-        void SetFrameClock(DispatcherTimer next)
+        void SetFrameClock(DispatcherTimer next,bool submitted=false)
         {
+            // Follow desktop frames during playback. The WPF clock still drives
+            // animations, multi-window sampling and the first poll after a move.
+            bool render=direct!=null && next==frames && !GlassQuality.Light;
+            // A successful submission can schedule its own successor. Unhook
+            // WPF entirely while the desktop is the only thing animating.
+            bool follow=submitted && render && glass.CanFollow && !pressed && !dragging && !closing &&
+                captureHide==null && steadyViewport==body.VisibleBounds && body.VisibleBounds.Size==body.Target;
+            if(glass!=null)glass.FollowDesktop=follow;
+            bool visualClock=render && !follow;
+            if(visualClock!=liveDirect){
+                liveDirect=visualClock;
+                if(visualClock)CompositionTarget.Rendering+=LiveDirectFrame;
+                else CompositionTarget.Rendering-=LiveDirectFrame;
+            }
+            if(render)next=null;
+            bool cheapPoll=direct!=null && next!=null && next!=frames && !GlassQuality.Light;
+            if(cheapPoll)next=frames;
+            bool resting=cheapPoll && Stopwatch.GetTimestamp()-lastMaterialChange>Stopwatch.Frequency*2;
+            var interval=cheapPoll ? (resting ? DirectRest : DirectIdle) : GlassQuality.Light ? TimeSpan.FromMilliseconds(32) : ActiveInterval;
+            if(frames.Interval!=interval)frames.Interval=interval;
             if(frameClock==next)return;
             if(frameClock!=null)
             {
@@ -801,6 +898,13 @@ namespace Pisces
             if(next!=frames)idleUsers++;
             next.Tick+=OnFrame;
             next.Start();
+        }
+        void LiveDirectFrame(object sender,EventArgs e)
+        {
+            long stamp=((RenderingEventArgs)e).RenderingTime.Ticks;
+            if(stamp==directStamp || !liveDirect)return;
+            directStamp=stamp;
+            OnFrame(null,e);
         }
         void OnFrame(object sender,EventArgs e)
         {
@@ -823,7 +927,8 @@ namespace Pisces
         {
             var visible=body.VisibleBounds;
             int w=(int)Math.Round(visible.Width),h=(int)Math.Round(visible.Height);
-            if(glass==null || closing || w<8 || h<8 || host==null || host.IsDisposed || !IsVisible)return;
+            if(glass==null || !firstLayoutReady || closing || captureHide!=null ||
+                w<8 || h<8 || host==null || host.IsDisposed || !IsVisible)return;
             var monitor=MonitorFromWindow(host.Handle,2);
             if(sampledMonitor!=IntPtr.Zero && sampledMonitor!=monitor) ResetGlass();
             sampledMonitor=monitor;
@@ -853,6 +958,7 @@ namespace Pisces
                 if(revealed)area=Drawing.Rectangle.Intersect(ShadowBounds(area),screen.Bounds);
             }
             steadyViewport=revealed && !tracking && visible.Size==body.Target ? visible : Rect.Empty;
+            if(direct!=null && visible.Size!=body.Target)SyncDirect();
             glass.Request(requestedBounds,w,h,area,tracking,
                 revealed && visible.Size!=body.Target);
         }
@@ -900,15 +1006,70 @@ namespace Pisces
             int right=start.X+(int)Math.Round(rect.Right*sx), bottom=start.Y+(int)Math.Round(rect.Bottom*sy);
             return right<=left || bottom<=top ? Drawing.Rectangle.Empty : Drawing.Rectangle.FromLTRB(left,top,right,bottom);
         }
+        bool PresentDirect(DesktopDuplication.GlassFrame frame)
+        {
+            if(closing || !IsVisible || captureHide!=null)return true;
+            if(directFailed || host==null || host.IsDisposed)return false;
+            if(direct!=null && direct.BoundTo(frame) && revealed && !syncDirect &&
+                inkTone==frame.Tone && drawnBounds==frame.Bounds && (materialGuard==null || !materialGuard.IsEnabled)){
+                UpdateFrameRate(frame.Changed,frame.Tone,frame.Dark);
+                return true;
+            }
+            try{
+                if(direct!=null && direct.SourceDevice!=frame.Device)CloseDirect();
+                if(direct==null)direct=new GlassComposition(host.Handle,frame);
+                direct.Bind(frame);
+                finish.PresentDirect(frame.Tone);
+                drawnBounds=frame.Bounds;
+                SetInk(frame.Tone);
+                RevealMaterial();
+                SyncDirect();
+                UpdateFrameRate(frame.Changed,frame.Tone,frame.Dark);
+                return !directFailed;
+            }
+            catch(Exception ex){DirectError(ex);return false;}
+        }
+        void DirectError(Exception ex)
+        {
+            if(ex is OutOfMemoryException)throw ex;
+            GlassStats.Note("DirectComposition: "+ex.Message);
+            directFailed=true;
+            CloseDirect();
+            finish.SetOpaqueMaterial(systemTone);SetInk(systemTone);
+        }
+        void SyncDirect()
+        {
+            if(direct==null || host==null || host.IsDisposed || host.CompositionTarget==null)return;
+            try{
+                var rect=appearanceScale.TransformBounds(body.VisibleBounds);
+                rect.Offset(body.Margin.Left,body.Margin.Top);
+                direct.Arrange(rect,host.CompositionTarget.TransformToDevice,body.Opacity);
+                bool follow=enterClock!=null || closing || captureHide!=null;
+                if(follow!=syncDirect){
+                    syncDirect=follow;
+                    if(follow)CompositionTarget.Rendering+=DirectTick;
+                    else CompositionTarget.Rendering-=DirectTick;
+                }
+            }catch(Exception ex){DirectError(ex);}
+        }
+        void DirectTick(object sender,EventArgs args){SyncDirect();}
+        void CloseDirect()
+        {
+            if(syncDirect){CompositionTarget.Rendering-=DirectTick;syncDirect=false;}
+            if(direct!=null){direct.Dispose();direct=null;}
+        }
         void PresentGlass(Drawing.Rectangle sampled, int w, int h, LiquidLens lens, bool changed)
         {
-            if(closing || !IsVisible || sampled!=requestedBounds ||
-                w!=(int)Math.Round(body.VisibleBounds.Width) || h!=(int)Math.Round(body.VisibleBounds.Height))
+            // A mouse packet can arrive while the last frame was being drawn.
+            // Rejecting every such frame starves fast drags. The renderer serializes
+            // results, rejects old displays, and submits the newest crop next.
+            if(closing || !IsVisible || captureHide!=null || (!dragFrames && body.VisibleBounds.Size==body.Target &&
+                (sampled!=requestedBounds || w!=(int)Math.Round(body.VisibleBounds.Width) ||
+                 h!=(int)Math.Round(body.VisibleBounds.Height))))
             {
                 needsUpload = true;
                 return;
             }
-            long lastGlassFrame=Stopwatch.GetTimestamp();
             // Allocate for the end of the current animation, rather than a maximally expanded dictionary.
             int targetW=(Math.Max(w,(int)Math.Ceiling(body.Target.Width))+31)/32*32;
             int targetH=(Math.Max(h,(int)Math.Ceiling(body.Target.Height))+31)/32*32;
@@ -932,20 +1093,27 @@ namespace Pisces
                 GlassStats.Upload(uploadStart);
             }
             needsUpload=false;
-            if (!dragFrames)
-            {
-                if(changed)lastMaterialChange=lastGlassFrame;
-                stableFrames = changed ? 0 : Math.Min(5, stableFrames + 1);
-                bool changingTone=lens.Tone!=(lens.Dark ? 1 : 0);
-                SetFrameClock(!changingTone && QuietBackdrop(lastGlassFrame) ? IdleClock : frames);
-            }
+            CloseDirect();
+            UpdateFrameRate(changed,lens.Tone,lens.Dark);
             finish.Present(glassImage,w,h,lens.Tone);
             drawnBounds=sampled;
             SetInk(lens.Tone);
             RevealMaterial();
         }
+        void UpdateFrameRate(bool changed,double tone,bool dark)
+        {
+            if (!dragFrames)
+            {
+                long lastGlassFrame=Stopwatch.GetTimestamp();
+                if(changed)lastMaterialChange=lastGlassFrame;
+                stableFrames = changed ? 0 : Math.Min(5, stableFrames + 1);
+                bool changingTone=tone!=(dark ? 1 : 0);
+                SetFrameClock(!changingTone && QuietBackdrop(lastGlassFrame) ? IdleClock : frames,true);
+            }
+        }
         void RevealMaterial()
         {
+            if(materialGuard!=null)materialGuard.Stop();
             if(revealed || closing || !IsVisible)return;
             revealed=true;
             finish.StartGlint();
@@ -1201,13 +1369,14 @@ namespace Pisces
             int note=group.Key.IndexOfAny(new[]{'(','（'});
             if(note>0)
             {
-                part.Inlines.Add(new Run(group.Key.Substring(0,note).TrimEnd()){FontStyle=FontStyles.Italic});
+                string prefix=group.Key.Substring(0,note).TrimEnd();
+                part.Inlines.Add(new Run(prefix){FontStyle=UiFonts.PartOfSpeech(prefix)});
                 part.Inlines.Add(new LineBreak());
                 part.Inlines.Add(new Run(group.Key.Substring(note)){FontSize=12});
             }
             else
             {
-                part.FontStyle=FontStyles.Italic;
+                part.FontStyle=UiFonts.PartOfSpeech(group.Key);
                 part.Text=group.Key;
                 // A plain part of speech ("n.", "conj.") is one token: never let rounding
                 // push its full stop onto a second line.
@@ -1237,6 +1406,17 @@ namespace Pisces
         {
             showTokenUsage=value;
             RefreshMeter();
+        }
+        async Task CopyBubbleText(Func<string,Task<CopySelection.WriteResult>> copy,string piece)
+        {
+            var original=reading;
+            string translation=translationToCopy;
+            var result=await copy(piece ?? translation);
+            if(closing || !IsVisible || reading!=original || translationToCopy!=translation)return;
+            string message=CopySelection.Message(result,piece!=null?"已复制选中文字":"译文已复制");
+            if(message==null)return;
+            SetMeter(message,false);
+            copyFeedback.Stop();copyFeedback.Start();
         }
         void RefreshMeter()
         {
@@ -1319,7 +1499,7 @@ namespace Pisces
                     sample=Char.ConvertFromUtf32(Char.ConvertToUtf32(text,i));break;
                 }
                 var glyph=new FormattedText(sample,label.Language.GetSpecificCulture(),label.FlowDirection,type,
-                    size,Brushes.Black,VisualTreeHelper.GetDpi(label).PixelsPerDip);
+                    size,Brushes.Black,null,TextOptions.GetTextFormattingMode(label),VisualTreeHelper.GetDpi(label).PixelsPerDip);
                 var ink=glyph.BuildGeometry(new Point()).Bounds;
                 double rise=ink.IsEmpty ? center : glyph.Baseline-ink.Y-ink.Height/2;
                 double drift=Math.Max(-size*.045,Math.Min(size*.045,(rise-center)*.45));
@@ -1368,9 +1548,6 @@ namespace Pisces
             if(line.FontSize==size)return;
             line.FontSize=size;
             line.FontWeight=headline ? FontWeights.SemiBold : FontWeights.Normal;
-            // Headings keep Ideal layout for their letterforms; body text inherits Display.
-            if(headline)TextOptions.SetTextFormattingMode(line,TextFormattingMode.Ideal);
-            else line.ClearValue(TextOptions.TextFormattingModeProperty);
             if(headline)
             {
                 line.ClearValue(TextBlock.LineHeightProperty);
@@ -1475,6 +1652,7 @@ namespace Pisces
             if(enterClock==null)PrepareAppearanceScale();
             enterClock=null;
             BubbleGlass.AnimateOut(body,appearanceScale,delegate {if(IsVisible)FinishExit();});
+            SyncDirect();
         }
         void FinishExit()
         {

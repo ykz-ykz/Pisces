@@ -17,6 +17,8 @@ namespace Pisces
             Brush red,Brush amber,Brush secondary,double width)
         {
             Spelling=sentence.Substring(start,note.text.Length);
+            // The first measurement happens before this inline joins its text tree.
+            TextOptions.SetTextFormattingMode(this,TextOptions.GetTextFormattingMode(label));
             MaxWidth=width;
             int end=start+Spelling.Length;
             // Keep trailing punctuation against the spelling even when the IPA is wider.
@@ -26,7 +28,7 @@ namespace Pisces
             Children.Add(word);
             word.Measure(new Size(width,double.PositiveInfinity));
             TextBlock.SetBaselineOffset(this,word.BaselineOffset);
-            var hint=new TextBlock { FontSize=12,FontFamily=new FontFamily("Segoe UI, Lucida Sans Unicode"),
+            var hint=new TextBlock { FontSize=12,FontFamily=note.omitted ? UiFonts.Text : UiFonts.Phonetic,
                 FontWeight=FontWeights.Normal,Foreground=secondary,TextWrapping=TextWrapping.Wrap,TextAlignment=align,
                 Margin=new Thickness(0,0,0,2) };
             if(note.omitted)
@@ -39,7 +41,7 @@ namespace Pisces
 
         internal static Span Transcription(PronunciationPractice.WordNote[] words,Brush red,Brush amber)
         {
-            var ipa=new Span(new Run("/"));
+            var ipa=new Span(new Run("/")){FontFamily=UiFonts.Phonetic};
             for(int i=0;i<words.Length;i++)
             {
                 if(i>0)ipa.Inlines.Add(new Run(" "));

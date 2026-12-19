@@ -6,6 +6,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Pisces
 {
@@ -65,6 +66,7 @@ namespace Pisces
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
         [DllImport("ole32.dll")] static extern IntPtr OleDuplicateData(IntPtr data,ushort format,uint flags);
         [DllImport("kernel32.dll")] static extern UIntPtr GlobalSize(IntPtr data);
+        [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint flags,UIntPtr size);
         [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr data);
         [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr data);
         [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr data);
@@ -73,6 +75,11 @@ namespace Pisces
         [DllImport("ole32.dll")] static extern void ReleaseStgMedium(ref System.Runtime.InteropServices.ComTypes.STGMEDIUM medium);
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int ex,string cls,string title,int style,int x,int y,int w,int h,IntPtr parent,IntPtr menu,IntPtr module,IntPtr param);
         [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);
+
+        static IntPtr ClipboardWindow()
+        {
+            return CreateWindowEx(0,"STATIC","",0,0,0,0,0,new IntPtr(-3),IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
+        }
 
         internal static string ClassName(IntPtr hwnd)
         {
@@ -174,7 +181,7 @@ namespace Pisces
             ushort copyKey=insert ? (ushort)0x2d : (ushort)0x43;
             // All copied formats are native handles. This runs on the existing capture
             // worker and does not marshal delayed OLE objects back to the WPF thread.
-            var owner=CreateWindowEx(0,"STATIC","",0,0,0,0,0,new IntPtr(-3),IntPtr.Zero,IntPtr.Zero,IntPtr.Zero);
+            var owner=ClipboardWindow();
             if(owner==IntPtr.Zero)return null;
             try
             {
@@ -220,6 +227,74 @@ namespace Pisces
             var clock=Stopwatch.StartNew();
             while(GetClipboardSequenceNumber()==previous && clock.ElapsedMilliseconds<milliseconds)Thread.Sleep(10);
             return GetClipboardSequenceNumber()!=previous;
+        }
+
+        internal enum WriteResult { Copied, Busy, Failed, Superseded }
+        static int latestWrite;
+
+        internal static string Message(WriteResult result,string success="译文已复制")
+        {
+            switch(result){
+                case WriteResult.Copied:return success;
+                case WriteResult.Busy:return "剪贴板正被占用，请再试一次。";
+                case WriteResult.Superseded:return null;
+                default:return "复制失败，请再试一次。";
+            }
+        }
+
+        // Publish eagerly. WPF SetText uses OLE and can fail in Flush after
+        // the new text is already pasteable and a clipboard reader has opened it.
+        internal static async Task<WriteResult> WriteClipboardText(string text)
+        {
+            if(String.IsNullOrEmpty(text) || text.IndexOf('\0')>=0)return WriteResult.Failed;
+            int request=Interlocked.Increment(ref latestWrite);
+            uint sequence=GetClipboardSequenceNumber();
+            const uint movableZeroed=0x0002|0x0040;
+            var data=GlobalAlloc(movableZeroed,new UIntPtr(((ulong)text.Length+1)*2));
+            if(data==IntPtr.Zero)return WriteResult.Failed;
+            try
+            {
+                // Prepare the entire NUL-terminated buffer before touching the old data.
+                var ptr=GlobalLock(data);
+                if(ptr==IntPtr.Zero)return WriteResult.Failed;
+                try {Marshal.Copy(text.ToCharArray(),0,ptr,text.Length);}
+                finally {GlobalUnlock(data);}
+
+                // Only retry acquisition. Never hold the lock or a thread-owned
+                // HWND across an await, or overwrite the user's next copy.
+                var clock=Stopwatch.StartNew();
+                for(int delay=10;;delay=Math.Min(40,delay+10))
+                {
+                    var result=PublishText(request,sequence,ref data);
+                    if(result!=WriteResult.Busy)return result;
+                    await Task.Delay(delay);
+                    if(request!=Volatile.Read(ref latestWrite))return WriteResult.Superseded;
+                    if(clock.ElapsedMilliseconds>=250)return WriteResult.Busy;
+                }
+            }
+            finally {if(data!=IntPtr.Zero)GlobalFree(data);}
+        }
+
+        static WriteResult PublishText(int request,uint sequence,ref IntPtr data)
+        {
+            const uint unicodeText=13;
+            var owner=ClipboardWindow();
+            if(owner==IntPtr.Zero)return WriteResult.Failed;
+            try
+            {
+                if(!OpenClipboard(owner))return WriteResult.Busy;
+                try
+                {
+                    if(request!=Volatile.Read(ref latestWrite) || GetClipboardSequenceNumber()!=sequence)
+                        return WriteResult.Superseded;
+                    if(!EmptyClipboard() || SetClipboardData(unicodeText,data)==IntPtr.Zero)
+                        return WriteResult.Failed;
+                    data=IntPtr.Zero; // Windows owns the memory from this point.
+                    return WriteResult.Copied;
+                }
+                finally {CloseClipboard();}
+            }
+            finally {DestroyWindow(owner);}
         }
 
         internal static string ReadClipboardText()

@@ -42,7 +42,6 @@ namespace Pisces
         {
             Text=text;this.available=available;this.open=open;this.matchRunInk=matchRunInk;
             this.lookupPhrase=lookupPhrase;
-            TextOptions.SetTextRenderingMode(text,TextRenderingMode.Grayscale);
             Margin=text.Margin;text.Margin=new Thickness();
             HorizontalAlignment=text.HorizontalAlignment;
             VerticalAlignment=text.VerticalAlignment;

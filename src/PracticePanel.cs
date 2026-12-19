@@ -173,7 +173,8 @@ namespace Pisces
                 mode.Height=compact?34:72;
                 Part<Grid>("PracticeNoteArea").Visibility=compact?Visibility.Collapsed:Visibility.Visible;
                 Part<DockPanel>("PracticeCaption").Margin=new Thickness(0,0,0,compact?8:16);
-                Part<ScrollViewer>("PracticeScroll").Margin=new Thickness(0,Math.Max(0,Math.Min(75,layer.ActualHeight-430)),0,0);
+                double top=Math.Max(0,Math.Min(75,layer.ActualHeight-430))+.36*Math.Max(0,layer.ActualHeight-560);
+                Part<ScrollViewer>("PracticeScroll").Margin=new Thickness(0,Math.Round(top),0,0);
                 Part<Border>("PracticeSettingsBox").Padding=compact?new Thickness(12,9,12,10):slim?new Thickness(12):new Thickness(23,19,23,23);
                 foreach(var name in new[]{"PracticeGroupSlot","PracticeQuizSlot","PracticeSpellSlot","PracticeCueSlot"}){
                     var row=Part<DockPanel>(name);

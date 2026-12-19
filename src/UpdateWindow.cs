@@ -80,6 +80,8 @@ namespace Pisces
             Width=Math.Min(564,area.Width);Height=Math.Min(472,area.Height);
             MinWidth=Math.Min(400,area.Width);MinHeight=Math.Min(320,area.Height);
             Resources.MergedDictionaries.Add(theme);
+            UiFonts.Apply(this);
+            UseLayoutRounding=true;
             using(var stream=typeof(UpdateWindow).Assembly.GetManifestResourceStream("Pisces.Update.xaml"))root=(Grid)XamlReader.Load(stream);
             Content=root;
             DateTimeOffset date;

@@ -33,7 +33,7 @@ namespace Pisces
         internal static FlowDocument Render(GitHubRelease release)
         {
             EmbeddedHtmlParser.EnsureLoaded();
-            var doc=new FlowDocument {PagePadding=new Thickness(0),FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI"),
+            var doc=new FlowDocument {PagePadding=new Thickness(0),FontFamily=UiFonts.Text,
                 FontSize=13,Foreground=BrushesForNotes.Text};
             if(String.IsNullOrWhiteSpace(release.body_html))
                 doc.Blocks.Add(new Paragraph(new Run(String.IsNullOrWhiteSpace(release.body)?"此版本未附发布说明。":release.body)));
@@ -102,6 +102,7 @@ namespace Pisces
                     if(name=="pre"){para.FontFamily=new FontFamily("Consolas");para.FontSize=12;para.Background=BrushesForNotes.Tint;para.Inlines.Add(Plain(n).TrimEnd());}
                     else {
                         if(name!="p"){para.FontSize=name=="h1"?19:name=="h2"?17:15;para.FontWeight=FontWeights.SemiBold;para.Margin=new Thickness(0,8,0,5);}
+                        if(name=="h1" || name=="h2")para.FontFamily=UiFonts.Heading(Plain(n));
                         InlineChildren(para.Inlines,n);
                     }
                     blocks.Add(para);continue;

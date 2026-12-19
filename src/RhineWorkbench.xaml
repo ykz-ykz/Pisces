@@ -173,7 +173,7 @@
                 <TextBlock Name="Word" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
               </DockPanel>
               <DockPanel Grid.Row="1" Name="GlossLine">
-                <TextBlock Name="Sound" Foreground="#595959" FontFamily="Segoe UI" Margin="0,0,11,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                <TextBlock Name="Sound" Foreground="#595959" FontFamily="Segoe UI, Lucida Sans Unicode" Margin="0,0,11,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                 <TextBlock Name="Meaning" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
               </DockPanel>
             </Grid>

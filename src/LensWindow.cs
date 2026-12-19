@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -119,6 +118,14 @@ namespace Pisces
         {
             await CaptureSource(CaptureKind.ClipboardText);
         }
+        internal static Grid ReadWorkspace()
+        {
+            using(var stream=typeof(LensWindow).Assembly.GetManifestResourceStream("Pisces.Reader.xaml")){
+                var root=(Grid)XamlReader.Load(stream);
+                TextElement.SetFontFamily(root,UiFonts.Text);
+                return root;
+            }
+        }
         void EnsureWorkspace()
         {
             if(view!=null)
@@ -130,8 +137,8 @@ namespace Pisces
                 }
                 return;
             }
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Pisces.Reader.xaml"))
-                view = (Grid)XamlReader.Load(stream);
+            view=ReadWorkspace();
+            UiFonts.Apply(this);
             Content=view;
             paper=Part<StackPanel>("Paper");
             question=Part<TextBox>("Question");
@@ -719,7 +726,7 @@ namespace Pisces
             };
             paragraph.Inlines.Add(selected);
             if(!String.IsNullOrEmpty(after))paragraph.Inlines.Add(new Run(after) { Foreground=Muted });
-            var source=new RichTextBox(new FlowDocument(paragraph) { PagePadding=new Thickness(0) }) {
+            var source=new RichTextBox(new FlowDocument(paragraph) { FontFamily=UiFonts.Text,PagePadding=new Thickness(0) }) {
                 IsReadOnly=true, IsReadOnlyCaretVisible=false, FontSize=14, Padding=new Thickness(0),
                 BorderThickness=new Thickness(0), Background=Brushes.Transparent,
                 HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
@@ -759,7 +766,7 @@ namespace Pisces
                 page.Children.Add(new TextBlock{ Text=expansion, Foreground=Muted, FontSize=14,
                     TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,3,0,0) });
             if(!String.IsNullOrWhiteSpace(ipa))
-                page.Children.Add(new TextBlock{ Text=language=="en"?Pronunciation.EnglishDisplay(ipa):ipa,
+                page.Children.Add(new TextBlock{ FontFamily=UiFonts.Phonetic,Text=language=="en"?Pronunciation.EnglishDisplay(ipa):ipa,
                     Foreground=Muted, Margin=new Thickness(0,3,0,4) });
         }
         void Render()
@@ -843,15 +850,18 @@ namespace Pisces
             replyStack.MouseLeave+=delegate { if(!copyBtn.IsMouseOver)copyBtn.Opacity=0.45; };
             copyBtn.MouseEnter+=delegate { copyBtn.Opacity=1; copyBtn.Foreground=Accent; };
             copyBtn.MouseLeave+=delegate { copyBtn.Opacity=replyStack.IsMouseOver ? 0.85 : 0.45; if((string)copyBtn.Content=="\uE8C8")copyBtn.Foreground=Muted; };
-            copyBtn.Click+=delegate {
-                CopyText(answerText);
-                copyBtn.Content="\uE73E";
+            copyBtn.Click+=async delegate {
+                var result=await CopyText(answerText);
+                if(result==CopySelection.WriteResult.Superseded)return;
+                copyBtn.Content=result==CopySelection.WriteResult.Copied?"\uE73E":"\uE7BA";
+                copyBtn.ToolTip=CopySelection.Message(result,"回答已复制");
                 copyBtn.Foreground=Accent;
                 copyBtn.Opacity=1;
                 var reset=new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
                 reset.Tick+=delegate {
                     reset.Stop();
                     copyBtn.Content="\uE8C8";
+                    copyBtn.ToolTip="复制回答";
                     copyBtn.Foreground=copyBtn.IsMouseOver ? Accent : Muted;
                     copyBtn.Opacity=copyBtn.IsMouseOver ? 1 : (replyStack.IsMouseOver ? 0.85 : 0.45);
                 };
@@ -1055,21 +1065,18 @@ namespace Pisces
                 }
             }
         }
-        void CopyTranslation()
+        async void CopyTranslation()
         {
             if (reading == null || reading.Result == null) return;
-            status.Text = CopyText(reading.Result.Plain);
+            var translation=reading.Result;
+            var message=CopySelection.Message(await CopyText(translation.Plain));
+            if(message!=null && reading!=null && reading.Result==translation)status.Text=message;
         }
-        static bool TryCopyText(string plain)
+        static async Task<CopySelection.WriteResult> CopyText(string plain)
         {
-            try { Clipboard.SetText(plain); return true; }
-            catch (System.Runtime.InteropServices.ExternalException) { return false; }
-        }
-        static string CopyText(string plain)
-        {
-            bool ok=TryCopyText(plain);
-            UiSound.Copy(ok);
-            return ok?"译文已复制":"剪贴板正被占用，请再试一次。";
+            var result=await CopySelection.WriteClipboardText(plain);
+            if(result!=CopySelection.WriteResult.Superseded)UiSound.Copy(result==CopySelection.WriteResult.Copied);
+            return result;
         }
         void WireLanguagePickers()
         {

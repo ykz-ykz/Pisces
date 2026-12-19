@@ -11,6 +11,14 @@ namespace Pisces
         readonly Dispatcher ui=Dispatcher.CurrentDispatcher;
         readonly Action ready;
         readonly Action<Rectangle,int,int,LiquidLens,bool> present;
+        readonly Func<DesktopDuplication.GlassFrame,bool> presentDirect;
+        readonly Action directUnavailable;
+        DesktopDuplication.GpuLens gpu;
+        bool drawingDirect,queuedDirect,drainCpu;
+        internal bool FollowDesktop;
+        internal bool CanFollow {get{return gpu!=null && !tracking && !resizing && !captureThread.HasPeers;}}
+        long retryDirect;
+        int directFailures;
 
         readonly bool animate;
         GlassCaptureThread captureThread;
@@ -22,15 +30,25 @@ namespace Pisces
         int[] tile,spare,previousTravel;
         long lastStart,retryAfter,lastSourceChange;
         Rectangle failedArea;
-        bool freshTile;
+        bool freshTile,fast;
+        Action deferredCapture;
         LiquidLens lens;
-        public GlassRenderer(bool animate,Action ready,Action<Rectangle,int,int,LiquidLens,bool> present)
+        public GlassRenderer(bool animate,Action ready,Action<Rectangle,int,int,LiquidLens,bool> present,
+            Func<DesktopDuplication.GlassFrame,bool> presentDirect=null,Action directUnavailable=null)
         {
             this.animate=animate;this.ready=ready;this.present=present;
+            this.presentDirect=presentDirect;
+            this.directUnavailable=directUnavailable;
             ui.BeginInvoke(new Action(delegate {
                 if(disposed)return;
                 available=true;this.ready();
             }));
+        }
+        internal void Prepare(Point anchor)
+        {
+            if(disposed || captureThread!=null || presentDirect==null)return;
+            captureThread=GlassCaptureThread.Acquire();
+            captureThread.Prepare(anchor);
         }
         public void Request(Rectangle bounds,int width,int height,Rectangle preferred,bool moving=false,bool sizeChanging=false)
         {
@@ -47,8 +65,77 @@ namespace Pisces
         public void Poll()
         {
             if(disposed || !active)return;
+            if(available && PresentOnGpu())return;
             DrawCrop();
             Schedule();
+        }
+        bool PresentOnGpu()
+        {
+            drainCpu=false;
+            if(presentDirect==null || Stopwatch.GetTimestamp()<retryDirect)return false;
+            var screen=System.Windows.Forms.Screen.FromRectangle(latestBounds);
+            if(!BackdropSampler.CanDuplicate(screen.Primary) || !screen.Bounds.Contains(latestBounds)){
+                if(gpu!=null && directUnavailable!=null)directUnavailable();
+                ReleaseDirect();
+                return false;
+            }
+            // The chain belongs to one display generation. At most one frame may
+            // be in flight. While it renders, replace the pending crop in place.
+            if(drawingDirect){queuedDirect=true;return true;}
+            if(gpu==null){
+                // Drain one compatibility frame before switching. Scheduling more
+                // CPU work here can indefinitely delay recovery during a drag.
+                if(workerDrawing || busy){pending=false;drainCpu=true;return true;}
+                gpu=new DesktopDuplication.GpuLens(animate);
+                tile=spare=previousTravel=null;lens=null;
+                lastCrop=tileBounds=Rectangle.Empty;
+            }
+            var current=gpu;
+            var worker=captureThread;
+            var bounds=latestBounds;
+            var size=latestSize;
+            // A stationary, transparent WPF window can be clocked at 60 Hz
+            // even on a much faster output. While its backdrop is moving,
+            // follow actual desktop events. Never block input, a drag, a resize
+            // or the sampler serving other windows on an advance frame wait.
+            bool paced=FollowDesktop && CanFollow;
+            drawingDirect=true;
+            queuedDirect=false;
+            worker.Worker.BeginInvoke(new Action(delegate {
+                if(disposed)return;
+                DesktopDuplication.GlassFrame frame=default(DesktopDuplication.GlassFrame);
+                long begin=GlassStats.Now;
+                try{frame=worker.Render(current,bounds,size,paced ? 7u : 0u);}
+                catch(Exception ex){
+                    if(ex is OutOfMemoryException)throw;
+                    GlassStats.Note("glass GPU: "+ex.Message);
+                }
+                long spent=GlassStats.Now-begin;
+                ui.BeginInvoke(DispatcherPriority.Render,new Action(delegate {
+                    if(disposed || current!=gpu)return;
+                    GlassStats.DirectFrame(spent,frame.Changed);
+                    drawingDirect=false;
+                    if(frame.Chain==IntPtr.Zero || !presentDirect(frame)){
+                        if(directUnavailable!=null)directUnavailable();
+                        ReleaseDirect();
+                        int seconds=Math.Min(15,1<<directFailures);
+                        directFailures=Math.Min(4,directFailures+1);
+                        retryDirect=Stopwatch.GetTimestamp()+Stopwatch.Frequency*seconds;
+                        Poll();
+                    }
+                    else {
+                        directFailures=0;
+                        if(queuedDirect || (FollowDesktop && CanFollow))Poll();
+                    }
+                }));
+            }));
+            return true;
+        }
+        void ReleaseDirect()
+        {
+            var old=gpu;
+            gpu=null;drawingDirect=queuedDirect=drainCpu=FollowDesktop=false;
+            if(old!=null)captureThread.Worker.BeginInvoke(new Action(old.Dispose));
         }
         bool Covers(Rectangle bounds){return tile!=null && tileBounds.Contains(bounds);}
         static void CopyRegion(int[] source,Rectangle src,int[] target,Rectangle dst,Rectangle region)
@@ -61,7 +148,7 @@ namespace Pisces
         {
             var b=latestBounds;
             int w=latestSize.Width,h=latestSize.Height;
-            if(workerDrawing || tile==null || tileBounds.IsEmpty)return;
+            if(workerDrawing || drainCpu || tile==null || tileBounds.IsEmpty)return;
             var source=tile;
             var sourceBounds=tileBounds;
             bool covered=sourceBounds.Contains(b);
@@ -72,28 +159,49 @@ namespace Pisces
                 covered=true;
             }
             if(!covered)return;
-            if(lens==null)lens=new LiquidLens(w,h,animate,null);
-            bool sizeChanged=lensWidth!=w || lensHeight!=h;
+            var work=lens;
+            bool sizeChanged=work==null || lensWidth!=w || lensHeight!=h;
             bool geometry=lastCrop!=b || sizeChanged;
-            if(!geometry && lens.Tone==(lens.Dark ? 1 : 0))
+            if(!geometry && work.Tone==(work.Dark ? 1 : 0))
             {
                 if(!freshTile)return;
                 if(identicalInput)
                 {
                     freshTile=false;
-                    present(b,w,h,lens,false);
+                    present(b,w,h,work,false);
                     return;
                 }
             }
-            lens.Resize(w,h);
+            // The capture STA may be inside a long Magnification callback. Keep
+            // sampling the retained tile independently, never on the input thread.
             var crop=new Rectangle(b.X-sourceBounds.X,b.Y-sourceBounds.Y,b.Width,b.Height);
-            long lensStart=GlassStats.Now;
-            bool changed=lens.Update(source,crop,sourceBounds.Size,geometry || (freshTile && !identicalInput));
-            GlassStats.Lens(lensStart);
-            freshTile=false;lastCrop=b;lensWidth=w;lensHeight=h;
-            // Moving across identical desktop pixels only changes their screen address.
-            // Uploading the same bitmap dirties the glass and its WPF effects again.
-            present(b,w,h,lens,changed || sizeChanged);
+            int version=displayVersion;
+            bool read=geometry || (freshTile && !identicalInput);
+            freshTile=false;
+            workerDrawing=true;
+            ThreadPool.QueueUserWorkItem(delegate {
+                long start=GlassStats.Now;
+                if(work==null)work=new LiquidLens(w,h,animate,null);
+                else work.Resize(w,h);
+                bool changed=work.Update(source,crop,sourceBounds.Size,read);
+                long spent=GlassStats.Now-start;
+                ui.BeginInvoke(DispatcherPriority.Render,new Action(delegate {
+                    if(disposed)return;
+                    workerDrawing=false;
+                    GlassStats.LensElapsed(spent);
+                    bool current=version==displayVersion && active;
+                    if(current){
+                        lens=work;lastCrop=b;lensWidth=w;lensHeight=h;
+                        present(b,w,h,work,changed || sizeChanged);
+                    }
+                    var complete=deferredCapture;
+                    deferredCapture=null;
+                    if(complete!=null)complete();
+                    if(drainCpu){Poll();return;}
+                    if(active && (!current || b!=latestBounds || latestSize.Width!=w || latestSize.Height!=h))
+                        DrawCrop();
+                }));
+            });
         }
         // Compare only the visible crop on the capture thread. Keep the rest of the new
         // tile for immediate redraw when the user drags into a neighbouring region.
@@ -134,7 +242,6 @@ namespace Pisces
             bool uncovered=tracking && !Covers(viewport) && (previousTravel==null || !previousTravelBounds.Contains(viewport));
             // A desktop read costs tens of milliseconds and wakes the compositor. While the
             // retained tile still covers a moving lens, refresh only slowly for live video.
-            bool fast=GlassCaptureThread.Fast;
             int maxRate=uncovered ? 60 : tracking && retained ? (fast ? (GlassQuality.Light ? 15 : 30) : GlassQuality.Light || quietDrag ? 3 : 6) :
                 quietSource ? (fast ? 10 : 5) : tracking || resizing ? 30 : fast && !GlassQuality.Light ? 90 : 75;
             bool idle=quietSource && !tracking && !resizing;
@@ -156,13 +263,6 @@ namespace Pisces
             // Comparing the retained transition tile also covers the next layout frame.
             var compareBounds=resizing && previousBounds==capture ? capture : viewport;
             var worker=captureThread;
-            // The worker owns the lens until it posts this frame back. Pointer and
-            // layout events continue to update the latest viewport without waiting.
-            var size=latestSize;
-            var prepared=lens;
-            bool prepare=!tracking && !resizing && capture.Contains(viewport);
-            bool sameGeometry=lastCrop==viewport && lensWidth==size.Width && lensHeight==size.Height;
-            workerDrawing=prepare;
             Action<Rectangle,int[]> sample=delegate(Rectangle sharedArea,int[] shared) {
                 if(disposed)return;
                 // Compare a shared desktop frame in place. Quiet panes can keep their
@@ -175,27 +275,14 @@ namespace Pisces
                 if(sharedArea.IsEmpty)GlassStats.Capture(readStart);
                 if(shared!=null && !reuse)CopyRegion(shared,sharedArea,target,capture,capture);
                 bool identical=reuse || (captured && previous!=null && SameCrop(previous,previousBounds,target,capture,compareBounds));
-                bool updated=false;
-                if(captured && prepare)
-                {
-                    if(prepared==null)prepared=new LiquidLens(size.Width,size.Height,animate,null);
-                    else prepared.Resize(size.Width,size.Height);
-                    var crop=new Rectangle(viewport.X-capture.X,viewport.Y-capture.Y,viewport.Width,viewport.Height);
-                    updated=prepared.Update(target,crop,capture.Size,!sameGeometry || !identical);
-                }
-                ui.BeginInvoke(DispatcherPriority.Render,new Action(delegate {
+                bool readFast=worker.Fast;
+                Action complete=delegate {
                     if(disposed)return;
-                    workerDrawing=false;
                     if(active && version==displayVersion)
                     {
                         if(captured)
                         {
-                            bool fits=prepare && latestBounds==viewport && latestSize==size;
-                            if(prepare)
-                            {
-                                lens=prepared;lastCrop=fits ? viewport : Rectangle.Empty;
-                                lensWidth=fits ? size.Width : 0;lensHeight=fits ? size.Height : 0;
-                            }
+                            fast=readFast;
                             var pixels=target;
                             var published=capture;
                             failedArea=Rectangle.Empty;misses=0;
@@ -226,12 +313,7 @@ namespace Pisces
                                 }
                                 else spare=reuse ? buffer : tile;
                                 tile=pixels;tileBounds=published;freshTile=true;
-                                if(!fits && !tracking)DrawCrop(unchanged);
-                            }
-                            if(fits)
-                            {
-                                freshTile=false;
-                                present(viewport,size.Width,size.Height,lens,updated || !sameGeometry);
+                                if(!tracking || lastCrop!=latestBounds)DrawCrop(unchanged);
                             }
                         }
                         else
@@ -244,7 +326,14 @@ namespace Pisces
                         }
                     }
                     busy=false;
-                    if(pending){pending=false;Schedule();}
+                    if(drainCpu)Poll();
+                    else if(pending){pending=false;Schedule();}
+                };
+                ui.BeginInvoke(DispatcherPriority.Render,new Action(delegate {
+                    // A patch or buffer swap must not recycle the tile being read.
+                    // busy stays set until this single outstanding result is consumed.
+                    if(workerDrawing)deferredCapture=complete;
+                    else complete();
                 }));
             };
             if(idle && worker.HasPeers)worker.EnqueueIdle(capture,sample);
@@ -256,10 +345,15 @@ namespace Pisces
             return buffer!=null && buffer.Length>=count && buffer.Length<=Math.Max(32768,count*3)
                 ? buffer : new int[(count+4095)&~4095];
         }
-        public void DisplayChanged()
+        public void DisplayChanged(bool resetOutputs=false)
         {
+            ReleaseDirect();
+            if(resetOutputs && captureThread!=null)captureThread.ResetOutputs();
+            retryDirect=directFailures=0;
             Interlocked.Increment(ref displayVersion);active=pending=false;
             unchangedCaptures=misses=0;
+            fast=freshTile=false;
+            lens=null;lastStart=0;
             tileBounds=lastCrop=failedArea=Rectangle.Empty;tile=spare=previousTravel=null;
         }
         public void Pause()

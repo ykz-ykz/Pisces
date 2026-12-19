@@ -1,4 +1,4 @@
-<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Background="{DynamicResource AppBackdrop}" TextElement.FontFamily="Segoe UI, Microsoft YaHei UI">
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Background="{DynamicResource AppBackdrop}">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Border Padding="23,19,23,15" Background="#2CFFFFFF" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
     <DockPanel><Border DockPanel.Dock="Left" Background="{DynamicResource JadeTint}" CornerRadius="11" Width="45" Height="45" VerticalAlignment="Center" Margin="0,0,13,0">

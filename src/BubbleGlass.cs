@@ -13,6 +13,7 @@ namespace Pisces
     {
         internal static readonly Thickness FrameMargin=new Thickness(13,11,13,16);
         readonly GlassFace underGlow;
+        readonly Grid shadows=new Grid();
         internal readonly GlassFace Surface;
         readonly LinearGradientBrush glint;
         readonly RotateTransform orbit=new RotateTransform(0,.5,.5),tilt=new RotateTransform(0,.5,.5);
@@ -30,7 +31,11 @@ namespace Pisces
             spill.GradientStops.Insert(1,new GradientStop(Colors.Transparent,.78));
             underGlow=new GlassFace(spill) {Margin=new Thickness(6,0,6,0),
                 RenderTransform=new TranslateTransform(0,3),Effect=new BlurEffect {Radius=7}};
-            Children.Add(underGlow);
+            shadows.Children.Add(underGlow);
+            // With software WPF a live blur is otherwise recomputed for every
+            // desktop change. The shadow pixels are independent of the glass.
+            if(GlassQuality.RenderTier==0)shadows.CacheMode=new BitmapCache();
+            Children.Add(shadows);
             var direction=new TransformGroup();
             direction.Children.Add(tilt);direction.Children.Add(orbit);
             glint=new LinearGradientBrush {StartPoint=new Point(0,0),EndPoint=new Point(1,1),RelativeTransform=direction};
@@ -41,7 +46,7 @@ namespace Pisces
             if(!SystemParameters.HighContrast)
             {
                 // Cache the soft shadow independently of the live desktop texture.
-                Children.Add(new GlassFace(Brush(47,63,80,48)) {
+                shadows.Children.Add(new GlassFace(Brush(47,63,80,48)) {
                     Effect=new BlurEffect {Radius=19},RenderTransform=new TranslateTransform(0,5),CacheMode=new BitmapCache()});
             }
             var edge=transparency ? new Pen(glint,.9) : SystemParameters.HighContrast ? new Pen(SystemColors.WindowTextBrush,1) : null;
@@ -54,6 +59,7 @@ namespace Pisces
         }
         internal void SetOpaqueMaterial(double tone)
         {
+            shadows.Clip=null;
             underGlow.Visibility=Visibility.Collapsed;
             Surface.Material=SystemParameters.HighContrast ? SystemColors.WindowBrush :
                 tone>=.5 ? Brush(28,34,42,255) : Brush(246,248,251,255);
@@ -61,6 +67,7 @@ namespace Pisces
         }
         internal void Present(WriteableBitmap image,int width,int height,double tone)
         {
+            shadows.Clip=null;
             if(underGlow.Visibility!=Visibility.Visible)underGlow.Visibility=Visibility.Visible;
             var brush=Surface.Material as ImageBrush;
             if(brush==null || brush.ImageSource!=image)
@@ -71,6 +78,26 @@ namespace Pisces
             var viewport=new Rect(0,0,width,height);
             if(brush.Viewbox!=viewport)brush.Viewbox=viewport;
             SetTone(tone);
+        }
+        internal void PresentDirect(double tone)
+        {
+            // With the plate behind WPF, its shadow must not darken the interior.
+            if(shadows.Clip==null)CutShadow(RenderSize);
+            Surface.Material=null;
+            underGlow.Visibility=Visibility.Visible;
+            SetTone(tone);
+        }
+        void CutShadow(Size size)
+        {
+            var r=LiquidLens.Radius(size.Width,size.Height);
+            shadows.Clip=new CombinedGeometry(GeometryCombineMode.Exclude,
+                new RectangleGeometry(new Rect(-32,-32,size.Width+64,size.Height+64)),
+                new RectangleGeometry(new Rect(size),r,r));
+        }
+        protected override Size ArrangeOverride(Size size)
+        {
+            if(shadows.Clip!=null && RenderSize!=size)CutShadow(size);
+            return base.ArrangeOverride(size);
         }
         void SetTone(double tone)
         {

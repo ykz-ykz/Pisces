@@ -2,7 +2,7 @@ param([string]$ProductPath,[string]$Images,[switch]$NoMaximize)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework
 $app=[Reflection.Assembly]::LoadFrom((Resolve-Path $ProductPath).Path)
-$g=[Windows.Markup.XamlReader]::Load($app.GetManifestResourceStream('Pisces.Reader.xaml'))
+$g=$app.GetType('Pisces.LensWindow').GetMethod('ReadWorkspace',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,$null)
 $owner=[Windows.Window]::new()
 $owner.Width=560;$owner.Height=520;$owner.ShowInTaskbar=$false;$owner.ShowActivated=$false
 $owner.Left=-2700;$owner.Top=12;$owner.Show()

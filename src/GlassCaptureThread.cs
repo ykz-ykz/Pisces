@@ -13,7 +13,8 @@ namespace Pisces
     {
         static readonly object gate=new object();
         static GlassCaptureThread current;
-        int users;
+        int users,resetQueued;
+        DispatcherTimer expiry;
         internal readonly Dispatcher Worker;
         readonly Dispatcher ui=Dispatcher.CurrentDispatcher;
         BackdropSampler sampler;
@@ -72,20 +73,93 @@ namespace Pisces
         }
         readonly Dictionary<string,DesktopDuplication> duplications=new Dictionary<string,DesktopDuplication>();
         readonly Dictionary<string,long> retryDuplication=new Dictionary<string,long>();
+        long nextTrim;
+        void Trim(string name,long now)
+        {
+            if(now<nextTrim || duplications.Count==0)return;
+            nextTrim=now+Stopwatch.Frequency;
+            // A live pane on one monitor must not keep an old monitor's desktop
+            // texture or duplication session indefinitely after crossing displays.
+            string expired=null;
+            foreach(var entry in duplications){
+                if(entry.Key!=name && now-entry.Value.LastUse>3*Stopwatch.Frequency){
+                    expired=entry.Key;break;
+                }
+            }
+            if(expired!=null){duplications[expired].Dispose();duplications.Remove(expired);}
+        }
+        DesktopDuplication ForDisplay(string name)
+        {
+            long now=Stopwatch.GetTimestamp();
+            Trim(name,now);
+            DesktopDuplication duplication;
+            if(!duplications.TryGetValue(name,out duplication))
+                duplications.Add(name,duplication=new DesktopDuplication{DisplayName=name});
+            duplication.LastUse=now;
+            return duplication;
+        }
+        internal static void Warm(Point anchor)
+        {
+            // The constructor and first WPF measure can overlap cold driver
+            // startup. A window that is never shown must not keep a worker alive.
+            lock(gate){if(current!=null)return;}
+            var thread=Acquire();
+            thread.Prepare(anchor);
+            thread.Release();
+        }
+        internal void Prepare(Point anchor)
+        {
+            Worker.BeginInvoke(new Action(delegate{
+                try{
+                    var display=System.Windows.Forms.Screen.FromPoint(anchor);
+                    if(GlassQuality.DuplicateDisplay(display.Primary))
+                        ForDisplay(display.DeviceName).Prepare(new Rectangle(display.Bounds.Location,new Size(1,1)));
+                }catch(Exception ex){
+                    if(ex is OutOfMemoryException)throw;
+                    GlassStats.Note("glass prepare: "+ex.Message);
+                }
+            }));
+        }
+        internal void ResetOutputs()
+        {
+            if(Interlocked.Exchange(ref resetQueued,1)!=0)return;
+            Worker.BeginInvoke(new Action(delegate{
+                Interlocked.Exchange(ref resetQueued,0);
+                FreeOutputs();
+            }));
+        }
+        void FreeOutputs()
+        {
+            if(sampler!=null){sampler.Dispose();sampler=null;}
+            firstMiss=recreateAfter=0;
+            foreach(var capture in duplications.Values)capture.Dispose();
+            duplications.Clear();retryDuplication.Clear();
+            batchPixels=null;
+        }
+        internal DesktopDuplication.GlassFrame Render(DesktopDuplication.GpuLens lens,Rectangle bounds,Size size,uint waitMs)
+        {
+            var display=System.Windows.Forms.Screen.FromRectangle(bounds);
+            long retry;
+            if(!display.Bounds.Contains(bounds) || !BackdropSampler.CanDuplicate(display.Primary) ||
+                (retryDuplication.TryGetValue(display.DeviceName,out retry) && Stopwatch.GetTimestamp()<retry))
+                return default(DesktopDuplication.GlassFrame);
+            var source=ForDisplay(display.DeviceName);
+            var result=lens.Draw(source,bounds,size,waitMs);
+            if(result.Chain!=IntPtr.Zero)GlassQuality.Capture="DXGI+D3D11";
+            return result;
+        }
         // True while reads come from Desktop Duplication. A read then costs a few
         // milliseconds instead of a Magnification round trip, so callers may sample often.
-        internal static volatile bool Fast;
+        internal bool Fast {get;private set;}
         internal bool Read(System.Drawing.Rectangle bounds,int[] target,bool keepWarm=false)
         {
             var display=System.Windows.Forms.Screen.FromRectangle(bounds);
-            bool useDuplication=GlassQuality.DuplicateDisplay(display.Primary);
+            bool useDuplication=BackdropSampler.CanDuplicate(display.Primary);
             long retry;
             if(useDuplication &&
                 (!retryDuplication.TryGetValue(display.DeviceName,out retry) || Stopwatch.GetTimestamp()>=retry))
             {
-                DesktopDuplication duplication;
-                if(!duplications.TryGetValue(display.DeviceName,out duplication))
-                    duplications.Add(display.DeviceName,duplication=new DesktopDuplication());
+                var duplication=ForDisplay(display.DeviceName);
                 if(duplication.TryRead(bounds,target))
                 {
                     Fast=true;
@@ -102,6 +176,7 @@ namespace Pisces
             }
             else if(!useDuplication)
             {
+                Trim(display.DeviceName,Stopwatch.GetTimestamp());
                 DesktopDuplication previous;
                 if(duplications.TryGetValue(display.DeviceName,out previous))
                 {
@@ -110,7 +185,9 @@ namespace Pisces
                 }
                 retryDuplication.Remove(display.DeviceName);
             }
-            if(!display.Primary || !display.Bounds.Contains(bounds))return false;
+            // Some secondary outputs support filtered Magnification. Try the
+            // exact local crop there too. The sampler rejects cleared surfaces.
+            if(!display.Bounds.Contains(bounds))return false;
             Fast=false;GlassQuality.Capture="magnifier";
             if(sampler==null)sampler=new BackdropSampler();
             if(sampler.TryReadExact(bounds,target,keepWarm)){firstMiss=0;recreateAfter=0;return true;}
@@ -150,18 +227,27 @@ namespace Pisces
         {
             Flush();
             Worker.BeginInvoke(new Action(delegate {
-                lock(gate)
-                {
-                    if(--users==0)
-                    {
-                        if(sampler!=null)sampler.Dispose();
-                        foreach(var capture in duplications.Values)capture.Dispose();
-                        duplications.Clear();
-                        current=null;
-                        Worker.BeginInvokeShutdown(DispatcherPriority.Background);
-                    }
+                lock(gate){if(--users!=0)return;}
+                if(sampler!=null){sampler.Dispose();sampler=null;}
+                batchPixels=null;
+                foreach(var capture in duplications.Values)capture.Park();
+                if(expiry==null){
+                    expiry=new DispatcherTimer {Interval=TimeSpan.FromSeconds(3)};
+                    expiry.Tick+=Expire;
                 }
+                expiry.Stop();expiry.Start();
             }));
+        }
+        void Expire(object sender,EventArgs args)
+        {
+            expiry.Stop();
+            lock(gate){
+                if(users!=0)return;
+                current=null;
+            }
+            // Never hold the UI's acquisition lock during driver shutdown.
+            FreeOutputs();
+            Worker.BeginInvokeShutdown(DispatcherPriority.Background);
         }
     }
 }

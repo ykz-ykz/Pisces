@@ -259,8 +259,41 @@ namespace Pisces
             };
         }
 
+        // WPF already removed the monitor DPI. Share one additional, bounded
+        // scale across pages, limited by the shorter axis on split screens.
+        // Never derive this from the transformed child or its scroll extent.
+        double workspaceScale=1;
+        void FitDesktopDensity(double width)
+        {
+            double height=ActualHeight>0?ActualHeight:Height;
+            double extra=Math.Max(0,Math.Min(1,Math.Min((width-1060)/2400,(height-690)/1200)));
+            workspaceScale=1+Math.Round(extra,3);
+            var content=DesktopZoom(workspaceScale);
+            var controls=DesktopZoom(1+extra*.48);
+            Part<Grid>("Workspace").LayoutTransform=content;
+            Part<Grid>("TrendHost").Height=115+Math.Round(162*extra);
+            // The laboratory rail and logo already fit the window independently.
+            Part<Border>("Sidebar").LayoutTransform=RhineActive?Transform.Identity:controls;
+            Part<Border>("DesktopHeader").LayoutTransform=RhineActive?Transform.Identity:controls;
+            ((FrameworkElement)Part<Button>("HideDesktop").Parent).LayoutTransform=controls;
+            if(RhineActive && rhineHead!=null){
+                R<StackPanel>("HeadControls").LayoutTransform=controls;
+                R<StackPanel>("RhineHeading").LayoutTransform=controls;
+                Part<Border>("DesktopHeader").Padding=new Thickness(0,0,Math.Ceiling(119*controls.Value.M11),0);
+            }
+        }
+
+        static Transform DesktopZoom(double scale)
+        {
+            if(scale<=1)return Transform.Identity;
+            var zoom=new ScaleTransform(scale,scale);
+            zoom.Freeze();
+            return zoom;
+        }
+
         void FitWorkspace(double width)
         {
+            FitDesktopDensity(width);
             Part<Button>("HeaderRecent").Visibility=width<485?Visibility.Collapsed:Visibility.Visible;
             bool compact=width<715;
             FitStudySidebar(width, false);

@@ -173,7 +173,6 @@ namespace Pisces
             foreach(string name in new[]{"StudyContextText","StudyContextZh","StudyExampleStatus"})
                 StudyOverride(Part<TextBlock>(name),TextBlock.TextAlignmentProperty,TextAlignment.Center);
             StudyOverride(Part<TextBlock>("StudyHeroWord"),TextBlock.FontWeightProperty,FontWeights.Bold);
-            StudyOverride(Part<TextBlock>("StudyHeroWord"),TextBlock.FontFamilyProperty,new FontFamily("Segoe UI, Arial"));
             var footer=Part<Grid>("StudyCardFooter");
             var marks=(Grid)studyInstrument.FindName("FootMarks");
             studyInstrument.Children.Remove(marks);
@@ -181,7 +180,7 @@ namespace Pisces
             footer.Children.Insert(0,marks);
             undoStudyTheme.Add(delegate{footer.Children.Remove(marks);});
             StudyOverride(footer,MaxWidthProperty,double.PositiveInfinity);
-            StudyOverride(Part<System.Windows.Controls.Primitives.UniformGrid>("StudyRateRow"),MaxWidthProperty,656.0);
+            StudyOverride(Part<System.Windows.Controls.Primitives.UniformGrid>("StudyRateRow"),MaxWidthProperty,760.0);
             AlignStudyAudio();
             foreach(string name in new[]{"StudyContextBox","StudyMorphBox"}){
                 var frame=Part<Border>(name);
@@ -318,7 +317,7 @@ namespace Pisces
             double free=height-exampleHeight;
             double center=Math.Floor(free*.52);
             // Tip of the scale lies 135 units from the centre of the 128-unit dial.
-            double radius=Math.Min(172,Math.Min(width*.30,Math.Min(center-11,free-center-21)*(128.0/135)));
+            double radius=Math.Min(218,Math.Min(width*.30,Math.Min(center-11,free-center-21)*(128.0/135)));
             if(radius<82 || wordHeight>radius*1.04){
                 studyScope.Visibility=Visibility.Collapsed;
                 return;

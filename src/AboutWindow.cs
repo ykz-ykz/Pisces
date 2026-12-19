@@ -70,7 +70,7 @@ namespace Pisces
             UiSound.Watch(this);
             Resources.MergedDictionaries.Add(theme);
             Background=(Brush)theme["AppBackdrop"];
-            FontFamily=new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
+            UiFonts.Apply(this);
             Foreground=(Brush)theme["Ink"];
             UseLayoutRounding=true;
             SnapsToDevicePixels=true;
@@ -278,6 +278,7 @@ namespace Pisces
             Heading(licenses,"Pisces · MIT License");
             Paragraph(licenses).Inlines.Add("MIT 适用于 ykz-ykz 的 Pisces 原创代码。词库、模型和第三方组件沿用各自许可证。");
             Paragraph(licenses).Inlines.Add(ReadResource("Pisces.License").Trim());
+            AddZipTerms("Pisces.Fonts","LICENSE","HarmonyOS Sans · 英文标题与学习卡片");
             Heading(licenses,"英语构词数据");
             Paragraph(licenses).Inlines.Add(ReadResource("Pisces.Morph.Notice").Trim());
             AddZipTerms("Pisces.IPA","ipa-license.txt","ipa-dict");

@@ -62,6 +62,35 @@ namespace Pisces
             placementDevice=screen.DeviceName;
             placementArea=screen.WorkingArea;
         }
+        // The transparent backing includes the shadow margins. If even a few
+        // pixels fall outside the output, neither capture provider can supply
+        // a complete crop. Refit only when the monitor would constrain it.
+        static double FitWidth(double width,int pixels,double scale,double margin)
+        {
+            double available=Math.Floor((pixels-1)/Math.Max(.1,scale))-margin;
+            return Math.Max(144,Math.Min(width-margin,available));
+        }
+        void FitToDisplay(Rectangle work,double sx,double sy,bool keepDock=false)
+        {
+            var m=body.Margin;
+            var width=FitWidth(MaxWidth,work.Width,sx,m.Left+m.Right);
+            if(keepDock && dockEdge.HasValue && !manualOrigin.HasValue)width=Math.Min(width,body.MaxWidth);
+            if(body.MaxWidth!=width)body.MaxWidth=width;
+            if(IsAtlas)atlasScene.Height=Math.Min(365,Math.Max(100,work.Height/sy-m.Top-m.Bottom-94));
+        }
+        void FitToDisplay(Point point,Rectangle work,out double sx,out double sy)
+        {
+            uint x,y;
+            if(GetDpiForMonitor(MonitorFromPoint(point,2),0,out x,out y)!=0 || x==0 || y==0)x=y=96;
+            sx=x/96.0;sy=y/96.0;
+            FitToDisplay(work,sx,sy);
+        }
+        void FitToWindow()
+        {
+            if(host==null || host.IsDisposed || host.CompositionTarget==null)return;
+            var scale=host.CompositionTarget.TransformToDevice;
+            FitToDisplay(Forms.Screen.FromPoint(manualOrigin ?? anchor).WorkingArea,scale.M11,scale.M22,true);
+        }
         internal void ReflowAfterDisplayChange(Rectangle[] occupied)
         {
             var parent=OpenedFrom==null || manualOrigin.HasValue ? Rectangle.Empty : OpenedFrom.ScreenBounds;
@@ -80,7 +109,11 @@ namespace Pisces
             else if(!parent.IsEmpty)point=new Point(parent.Left+parent.Width/2,parent.Top+parent.Height/2);
             aboveAnchor=null;
             dockEdge=null;
-            if(manualOrigin.HasValue){manualOrigin=point;RememberScreen(screen);}
+            if(manualOrigin.HasValue){
+                manualOrigin=point;RememberScreen(screen);
+                double sx,sy;
+                FitToDisplay(point,area,out sx,out sy);
+            }
             else PlaceNear(point,parent,occupied);
             body.InvalidateArrange();
             UpdateLayout();
@@ -91,12 +124,10 @@ namespace Pisces
         {
             anchor=point;
             RememberScreen(Forms.Screen.FromPoint(point));
-            body.MaxWidth=MaxWidth-body.Margin.Left-body.Margin.Right;
-            if(parent.IsEmpty && occupied.Length==0)return Rectangle.Empty;
             var area=placementArea;
-            uint dpiX,dpiY;
-            if(GetDpiForMonitor(MonitorFromPoint(point,2),0,out dpiX,out dpiY)!=0){dpiX=dpiY=96;}
-            double sx=dpiX/96.0,sy=dpiY/96.0;
+            double sx,sy;
+            FitToDisplay(point,area,out sx,out sy);
+            if(parent.IsEmpty && occupied.Length==0)return Rectangle.Empty;
             int gap=(int)Math.Round(10*sx);
             if(parent.IsEmpty)
             {
@@ -116,10 +147,6 @@ namespace Pisces
             row.Sort((a,b)=>a.Left.CompareTo(b.Left));
             int left=area.Left+(int)Math.Ceiling(body.Margin.Left*sx);
             int right=area.Right-(int)Math.Ceiling(body.Margin.Right*sx);
-            if(IsAtlas){
-                body.MaxWidth=Math.Min(body.MaxWidth,Math.Max(160,area.Width/sx-body.Margin.Left-body.Margin.Right));
-                atlasScene.Height=Math.Min(365,Math.Max(100,area.Height/sy-body.Margin.Top-body.Margin.Bottom-94));
-            }
             int ideal=(int)Math.Ceiling(body.MaxWidth*sx), minimum=(int)Math.Ceiling((IsAtlas?Math.Min(312,body.MaxWidth):160)*sx);
             int bestDistance=int.MaxValue,bestWidth=0,edge=0;
             for(int i=0;i<=row.Count;i++)

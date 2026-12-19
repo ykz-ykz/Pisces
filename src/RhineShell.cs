@@ -59,7 +59,7 @@ namespace Pisces
                 Width=19,Height=19,Stretch=Stretch.Uniform,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Left};
             tab.Row.Children.Add(tab.Glyph);
             tab.Label=LabText(rhineNames[i],15,Brushes.Black,true);
-            tab.Label.FontFamily=new FontFamily("Microsoft YaHei UI, Microsoft YaHei");tab.Row.Children.Add(tab.Label);
+            tab.Label.FontFamily=UiFonts.Text;tab.Row.Children.Add(tab.Label);
             tab.En=LabText(rhineEnglish[i],10,RhineArt.Ink("#555954"));
             tab.En.HorizontalAlignment=HorizontalAlignment.Right;tab.Row.Children.Add(tab.En);
             if(i==1){
@@ -201,7 +201,15 @@ namespace Pisces
             R<ContentControl>("CommandSlot").Visibility=home?Visibility.Collapsed:Visibility.Visible;
             R<Button>("RhineModel").Visibility=home?Visibility.Visible:Visibility.Collapsed;
             R<Button>("RhinePin").Visibility=rhineWidth<550?Visibility.Collapsed:Visibility.Visible;
-            R<StackPanel>("RhineHeading").Visibility=mini && !home?Visibility.Collapsed:Visibility.Visible;
+            var heading=R<StackPanel>("RhineHeading");
+            heading.Visibility=mini && !home?Visibility.Collapsed:Visibility.Visible;
+            // Follow the same reading column as the current page on ultra-wide displays.
+            var page=currentPage ?? Part<Grid>("Home");
+            var column=page==Part<Grid>("StudyPanel")
+                ?Part<FrameworkElement>(studyPage=="StudyDashboard"?"StudyDashBody":studyPage):page;
+            var inset=Part<Grid>("Workspace").Margin;
+            double free=rhineWidth-RhineRailWidth(rhineWidth)-inset.Left-inset.Right;
+            heading.Margin=new Thickness(Math.Max(0,Math.Round((free-column.MaxWidth*workspaceScale)*.5)),0,0,0);
             R<TextBlock>("ModelLabel").MaxWidth=Math.Max(47,Math.Min(213,rhineWidth-(mini?343:515)));
             R<Button>("RhineModel").FontSize=rhineWidth<620?12:rhineWidth<1100?14:16;
         }

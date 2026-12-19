@@ -100,8 +100,9 @@ namespace Pisces
                 t.Glyph.Margin=compact?new Thickness():new Thickness(4,0,0,0);
                 t.Label.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
                 t.Label.FontSize=w>240?18:14;
-                t.Label.Margin=new Thickness(w>240?42:31,0,0,0);
-                t.En.Visibility=w<280 || tabWidth<216?Visibility.Collapsed:Visibility.Visible;
+                t.Label.Margin=new Thickness(w>240?37:31,0,0,0);
+                // Leave breathing room after the five-character translation label.
+                t.En.Visibility=w<280 || tabWidth<216 || (i==0 && axis-left<211)?Visibility.Collapsed:Visibility.Visible;
                 t.En.Margin=new Thickness(0,1,Math.Ceiling(tabWidth+left-axis+12),0);
                 if(t.Count!=null){
                     t.Count.Opacity=compact?0:1;

@@ -121,7 +121,7 @@
   <DataTemplate x:Key="ForwardLabel">
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <TextBlock Name="Caption" Text="{Binding}" VerticalAlignment="Center"/>
+      <TextBlock Name="Caption" Text="{Binding}" VerticalAlignment="Center" Margin="0,-1,0,1"/>
       <Path Name="Arrow" Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0" Width="15" Height="14"
             Data="M0,7H14 M8,1L14,7 8,13" StrokeThickness="1.45" SnapsToDevicePixels="False"
             Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}"/>
@@ -204,7 +204,6 @@
   </Style>
   <Style x:Key="Metric" TargetType="TextBlock">
     <Setter Property="FontSize" Value="27"/><Setter Property="FontWeight" Value="SemiBold"/>
-    <Setter Property="FontFamily" Value="Bahnschrift, Segoe UI, Microsoft YaHei UI"/>
     <Setter Property="Foreground" Value="{StaticResource RhBlack}"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/>
   </Style>
   <Style TargetType="Label">

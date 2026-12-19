@@ -222,13 +222,15 @@ namespace Pisces
                 if(RhineActive && body.IsVisible)RevealRhineDialogue(body);
             }
         }
-        void CopyRecentTranslation()
+        async void CopyRecentTranslation()
         {
             if(recentLoadedRow==null || recentLoadedRow.Blocks==null)return;
             string translated=String.Join(Environment.NewLine+Environment.NewLine,
                 recentLoadedRow.Blocks.Select(b=>b.Translated).Where(s=>!String.IsNullOrWhiteSpace(s)));
             if(String.IsNullOrWhiteSpace(translated))return;
-            status.Text=CopyText(translated);
+            var row=recentLoadedRow;
+            var message=CopySelection.Message(await CopyText(translated));
+            if(message!=null && row==recentLoadedRow)status.Text=message;
         }
         void ContinueFromRecent()
         {

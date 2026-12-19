@@ -19,6 +19,7 @@ $arguments += '/resource:' + (Join-Path $PSScriptRoot 'src\morphology.tsv') + ',
 $arguments += '/resource:' + (Join-Path $PSScriptRoot 'src\MORPHOLOGY-NOTICE.txt') + ',Pisces.Morph.Notice'
 $arguments += '/resource:' + (Join-Path $PSScriptRoot 'LICENSE') + ',Pisces.License'
 $arguments += '/resource:' + (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.md') + ',Pisces.Credits'
+$arguments += '/resource:' + (Join-Path $PSScriptRoot 'vendor\HarmonyOS\Fonts.zip') + ',Pisces.Fonts'
 $parser = Join-Path $PSScriptRoot 'vendor\HtmlAgilityPack\HtmlAgilityPack.dll'
 $arguments += '/reference:' + $parser
 $arguments += '/resource:' + $parser + ',Pisces.HtmlParser'
@@ -48,13 +49,21 @@ foreach ($cue in Get-ChildItem -LiteralPath $audioDir -Filter '*.wav' -File | So
 $view = Join-Path $PSScriptRoot 'src\Reader.xaml'
 $icon = Join-Path $PSScriptRoot 'src\lens.ico'
 $arguments += '/resource:' + $icon + ',Pisces.S1.ico'
+$arguments += '/resource:' + (Join-Path $PSScriptRoot 'src\lens-dark.ico') + ',Pisces.S1.Dark.ico'
 $arguments += '/resource:' + (Join-Path $PSScriptRoot 'src\lens-light.ico') + ',Pisces.S1.Light.ico'
 $manifest = Join-Path $PSScriptRoot 'src\Pisces.manifest'
 $compiler = Join-Path $framework 'csc.exe'
 $temp = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('pisces-build-' + [Guid]::NewGuid().ToString('N'))))
 $importer = Join-Path $temp.FullName 'ImportAutomation.exe'
 $interop = Join-Path $temp.FullName 'Automation.dll'
+$shaderCompiler = Join-Path $temp.FullName 'CompileGlass.exe'
+$shaders = Join-Path $temp.FullName 'Glass.bin'
 try {
+    & $compiler /nologo /target:exe /platform:x64 "/out:$shaderCompiler" (Join-Path $PSScriptRoot 'build\CompileGlass.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not build shader compiler.' }
+    & $shaderCompiler (Join-Path $PSScriptRoot 'src\LiquidLens.hlsl') $shaders
+    if ($LASTEXITCODE -ne 0) { throw 'Could not compile glass shaders.' }
+    $arguments += "/resource:$shaders,Pisces.Glass.bin"
     & $compiler /nologo /target:exe "/out:$importer" (Join-Path $PSScriptRoot 'build\ImportAutomation.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the Windows UI Automation importer.' }
     & $importer $interop
@@ -62,6 +71,8 @@ try {
     & $compiler /nologo /codepage:65001 /optimize+ /platform:x64 /target:winexe "/link:$interop" "/resource:$view,Pisces.Reader.xaml" "/win32icon:$icon" "/win32manifest:$manifest" "/out:$OutputPath" @arguments @sources
     if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 } finally {
+    [IO.File]::Delete($shaderCompiler)
+    [IO.File]::Delete($shaders)
     [IO.File]::Delete($interop)
     [IO.File]::Delete($importer)
     $temp.Delete()

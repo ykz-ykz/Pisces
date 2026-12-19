@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 Add-Type -AssemblyName PresentationFramework
 $app=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $ProductPath).Path))
-$g=[Windows.Markup.XamlReader]::Load($app.GetManifestResourceStream('Pisces.Reader.xaml'))
+$g=$app.GetType('Pisces.LensWindow').GetMethod('ReadWorkspace',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,$null)
 function Get-Part($name){$g.FindName($name)}
 # Exercise layout in isolation, without initializing accounts, hotkeys or the tray.
 $type=$app.GetType('Pisces.LensWindow',$true)

@@ -88,9 +88,9 @@ namespace Pisces
         internal void Configure(float dpiScale,string selectKey)
         {
             scale=dpiScale;shortcut=selectKey;
-            normal=new Font("Microsoft YaHei UI",14f*scale,GraphicsUnit.Pixel);
-            small=new Font("Microsoft YaHei UI",12f*scale,GraphicsUnit.Pixel);
-            strong=new Font("Microsoft YaHei UI",15f*scale,FontStyle.Bold,GraphicsUnit.Pixel);
+            normal=UiFonts.Screen(14f*scale);
+            small=UiFonts.Screen(12f*scale);
+            strong=UiFonts.Screen(15f*scale,FontStyle.Bold);
             Font=small;body.Font=normal;
             LayoutCard();
         }

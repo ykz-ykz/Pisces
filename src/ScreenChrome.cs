@@ -38,7 +38,7 @@ namespace Pisces
             }
             if(dimensions){
                 string text=bounds.Width+" × "+bounds.Height+" px";
-                using(var font=new Font("Segoe UI",12*scale,GraphicsUnit.Pixel)){
+                using(var font=UiFonts.Screen(12*scale)){
                     var size=TextRenderer.MeasureText(g,text,font,Size.Empty,TextFormatFlags.NoPadding);
                     int pad=(int)(6*scale);
                     var badge=new Rectangle(r.Left+pad,r.Top+pad,size.Width+pad*2,size.Height+pad);
@@ -53,7 +53,7 @@ namespace Pisces
         internal static void PickerGuide(Graphics g,Rectangle monitor,float scale)
         {
             const string text="单击整屏     ·     拖动框选     ·     Esc 退出";
-            using(var font=new Font("Microsoft YaHei UI",13*scale,GraphicsUnit.Pixel)){
+            using(var font=UiFonts.Screen(13*scale)){
                 var size=TextRenderer.MeasureText(g,text,font);
                 int pad=(int)(12*scale);
                 int w=Math.Min(monitor.Width,size.Width+2*pad);

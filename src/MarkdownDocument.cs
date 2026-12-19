@@ -71,6 +71,7 @@ namespace Pisces
         {
             var doc = new FlowDocument
             {
+                FontFamily = UiFonts.Text,
                 PagePadding = new Thickness(0),
                 FontSize = 14.5,
                 Foreground = ink,
@@ -128,6 +129,7 @@ namespace Pisces
                     int level = heading.Groups[1].Length;
                     var p = new Paragraph
                     {
+                        FontFamily = level==1?UiFonts.Heading(heading.Groups[2].Value):UiFonts.Text,
                         FontSize = level == 1 ? 17.5 : level == 2 ? 16 : 15,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = SystemParameters.HighContrast ? ink : HeadingInk,

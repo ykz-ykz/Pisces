@@ -4,6 +4,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Forms=System.Windows.Forms;
 
 namespace Pisces
@@ -15,7 +16,8 @@ namespace Pisces
         readonly Dispatcher dispatcher;
         readonly DispatcherFrame standby=new DispatcherFrame();
         Application app;
-        readonly Icon icon;
+        Icon icon;
+        bool darkTaskbar;
         readonly Forms.NotifyIcon tray;
         readonly CancellationTokenSource lifetime=new CancellationTokenSource();
         readonly LocalBridgeServer bridge;
@@ -24,13 +26,15 @@ namespace Pisces
         internal Resident(Dispatcher dispatcher,bool background)
         {
             this.dispatcher=dispatcher;
-            icon=BrandIcons.Tray();
+            darkTaskbar=BrandIcons.DarkTaskbar;
+            icon=BrandIcons.Tray(darkTaskbar);
             tray=new Forms.NotifyIcon {Icon=icon,Text=LensWindow.Caption,ContextMenu=new Forms.ContextMenu()};
             Add("打开 Pisces",Command.Open);Add("最近翻译",Command.Recent);Add("Token 用量记录",Command.Usage);
             Add("截图翻译",Command.Snip);Add("翻译已复制的文字",Command.Clipboard);Add("关于与致谢",Command.About);Add("退出",Command.Exit);
             tray.DoubleClick+=delegate{Open(false);};
             tray.BalloonTipClicked+=delegate{Open(true);};
             tray.Visible=true;
+            SystemEvents.UserPreferenceChanged+=ShellPreferencesChanged;
             bridge=new LocalBridgeServer((text,context,contextOffset,anchor)=>{
                 if(dispatcher.HasShutdownStarted)return;
                 var foreground=Native.GetForegroundWindow();
@@ -47,6 +51,19 @@ namespace Pisces
             bool select=Register(1,settings.SelectKey);
             bool snip=settings.MergeShortcuts || Register(2,settings.SnipKey);
             if(!select || !snip)dispatcher.BeginInvoke(new Action(()=>Wake()));
+        }
+        void ShellPreferencesChanged(object sender,UserPreferenceChangedEventArgs args)
+        {
+            if(dispatcher.HasShutdownStarted)return;
+            dispatcher.BeginInvoke(new Action(delegate{
+                if(!tray.Visible)return;
+                bool dark=BrandIcons.DarkTaskbar;
+                if(dark==darkTaskbar)return;
+                var old=icon;
+                tray.Icon=icon=BrandIcons.Tray(dark);
+                darkTaskbar=dark;
+                old.Dispose();
+            }));
         }
         bool Register(int id,string name)
         {
@@ -113,6 +130,7 @@ namespace Pisces
         }
         public void Dispose()
         {
+            SystemEvents.UserPreferenceChanged-=ShellPreferencesChanged;
             bridge.Dispose();
             lifetime.Cancel();lifetime.Dispose();
             ReleaseHotkeys();

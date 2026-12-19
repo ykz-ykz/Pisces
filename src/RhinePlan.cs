@@ -104,10 +104,12 @@ namespace Pisces
                 window.StateChanged+=OnWindowState;
             }
 
-            void FitSpecimen(double width)
+            void FitSpecimen(double width,double height=154)
             {
-                // Leave the full length of the progress ruler clear at narrow widths.
-                double d=Math.Min(184,Math.Max(96,(width-144)/.82));
+                // The cropped disc occupies 65.5% of its diameter vertically.
+                // Keep its upper rim below the plan link, even on a wide short desk.
+                double maxDiameter=Math.Min(240,(Math.Max(154,height)-46)/.655);
+                double d=Math.Min(maxDiameter,Math.Max(96,(width-144)/.82));
                 if(Math.Abs(lens.Width-d)<.25)return;
                 lens.Width=lens.Height=d;
                 lens.Margin=new Thickness(0,0,-d*.145,-d*.345);
@@ -125,7 +127,7 @@ namespace Pisces
                 SystemParameters.StaticPropertyChanged-=OnSystem;
                 RefreshFlow();
             }
-            void OnResize(object sender,SizeChangedEventArgs e){FitSpecimen(e.NewSize.Width);RefreshFlow();}
+            void OnResize(object sender,SizeChangedEventArgs e){FitSpecimen(e.NewSize.Width,e.NewSize.Height);RefreshFlow();}
             void OnLensResize(object sender,SizeChangedEventArgs e){RefreshFlow();}
             void OnVisibility(object sender,DependencyPropertyChangedEventArgs e)
             {

@@ -186,7 +186,6 @@ namespace Pisces
             internal SenseSurface(TextBlock text,bool motion,Func<bool> available,Action<SenseItem> select)
             {
                 Text=text;this.motion=motion;this.available=available;this.select=select;
-                TextOptions.SetTextRenderingMode(text,TextRenderingMode.Grayscale);
                 Margin=text.Margin;text.Margin=new Thickness();
                 HorizontalAlignment=text.HorizontalAlignment;
                 VerticalAlignment=text.VerticalAlignment;

@@ -103,12 +103,11 @@ namespace Pisces
                         var hint=Part<TextBlock>("Home"+field+"Hint");
                         Slot(field,input);Slot(field,hint);
                         Remember(input,FrameworkElement.HeightProperty,FrameworkElement.MaxHeightProperty,FrameworkElement.MinHeightProperty,
-                            Control.FontSizeProperty,Control.FontWeightProperty,Control.FontFamilyProperty,
+                            Control.FontSizeProperty,Control.FontWeightProperty,
                             TextBoxBase.SelectionBrushProperty,TextBoxBase.SelectionTextBrushProperty,
                             TextBoxBase.SelectionOpacityProperty,TextBoxBase.IsInactiveSelectionHighlightEnabledProperty);
                         Remember(hint,TextBlock.FontSizeProperty,FrameworkElement.MarginProperty);
                         input.Height=Double.NaN;input.MaxHeight=Double.PositiveInfinity;input.MinHeight=0;
-                        input.FontFamily=new FontFamily("Arial, Microsoft YaHei UI");
                         input.SelectionBrush=RhineArt.Ink("#F9BE68");input.SelectionOpacity=.33;
                         input.SelectionTextBrush=RhineArt.Ink("#151712");
                         input.IsInactiveSelectionHighlightEnabled=true;
@@ -431,7 +430,7 @@ namespace Pisces
             var recent=Desk<StackPanel>("HistoryTitle");var all=Desk<Grid>("AllFiles");
             var rows=Desk<Grid>("Records");
             if(wide!=(files.LayoutTransform is ScaleTransform))
-                files.LayoutTransform=wide?new ScaleTransform(1.13,1.13):Transform.Identity;
+                files.LayoutTransform=DesktopZoom(wide?1.13:1);
             files.Margin=new Thickness(6,(wide?19:11)-Math.Round(trim*5),5,0);
             Desk<TextBlock>("RecentIndex").Visibility=compact?Visibility.Collapsed:Visibility.Visible;
             recent.Width=compact?100:Math.Min(185,w*.173);
@@ -779,6 +778,7 @@ namespace Pisces
                 return;
             }
             title.Text=entry==null?(local?"选中单词":"词汇解析"):entry.Word;
+            title.FontFamily=UiFonts.Heading(title.Text);
             phonetic.Text=entry==null?"":preferences.SecondLanguage=="en"?Pronunciation.EnglishDisplay(entry.Ipa)??"":entry.Ipa??"";
             string gloss=entry==null?"":entry.PrimaryMeaning();
             meaning.Text=entry==null?(local?"在原文或译文中选取英语单词":"翻译单个词语，查看释义"):

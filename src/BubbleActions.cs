@@ -98,7 +98,7 @@ namespace Pisces
             artwork.Children.Add(microphone);artwork.Children.Add(loadingRing);artwork.Children.Add(recordingStop);
             return button;
         }
-        void ToggleActions(Func<string,string> copy)
+        void ToggleActions(Func<string,Task<CopySelection.WriteResult>> copy)
         {
             if(closing || !IsVisible)return;
             if(actionMenu==null)
@@ -116,11 +116,9 @@ namespace Pisces
                 Grid.SetColumn(regenerateAction,1);Grid.SetColumn(copyAction,2);Grid.SetColumn(starAction,3);
                 practiceButton.Click+=delegate {TogglePractice();};
                 regenerateAction.Click+=async delegate {CloseActions();if(!requestBusy && Regenerate!=null)await Regenerate();};
-                copyAction.Click+=delegate {
+                copyAction.Click+=async delegate {
                     CloseActions();
-                    if(translationToCopy==null)return;
-                    SetMeter(copy(translationToCopy),false);
-                    copyFeedback.Stop();copyFeedback.Start();
+                    if(translationToCopy!=null && copy!=null)await CopyBubbleText(copy,null);
                 };
                 starAction.Click+=delegate {ToggleStarWord();};
                 var pane=new Grid();
@@ -192,7 +190,8 @@ namespace Pisces
         }
         void StartActionGlass()
         {
-            BackdropSampler.RegisterPopup(actionHandle);
+            BackdropSampler.RegisterPopup(actionHandle,false);
+            if(!actionBounds.IsEmpty)BackdropSampler.UpdatePopupMonitor(actionHandle,Forms.Screen.FromRectangle(actionBounds).Primary);
             if(!transparency)return;
             actionGlass=new GlassRenderer(motion && !GlassQuality.Light,RefreshActionGlass,PresentActionGlass);
             if(actionFrames==null)

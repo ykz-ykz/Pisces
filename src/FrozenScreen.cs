@@ -182,7 +182,7 @@ namespace Pisces
                         g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
                         for(;;)
                         {
-                            using(var font=new Font("Microsoft YaHei UI",fontSize,FontStyle.Regular,GraphicsUnit.Pixel))
+                            using(var font=UiFonts.Screen(fontSize))
                             {
                                 var measured=g.MeasureString(block.text,font,(int)inside.Width,format);
                                 bool fits=measured.Height<=inside.Height+1 && measured.Width<=inside.Width+1;

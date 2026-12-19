@@ -81,7 +81,7 @@ namespace Pisces
                 p.Inlines.Add(new Run(selection){Foreground=Ink,Background=context?Mark:Brushes.Transparent,
                     FontWeight=context?FontWeights.SemiBold:FontWeights.Normal});
                 if(!String.IsNullOrEmpty(after))p.Inlines.Add(new Run(after){Foreground=Muted});
-                var text=new RichTextBox(new FlowDocument(p){PagePadding=new Thickness(),TextAlignment=TextAlignment.Left}){FontSize=16};
+                var text=new RichTextBox(new FlowDocument(p){FontFamily=UiFonts.Text,PagePadding=new Thickness(),TextAlignment=TextAlignment.Left}){FontSize=16};
                 Selection(text);
                 return text;
             }
@@ -178,7 +178,7 @@ namespace Pisces
                 details.Children.Add(new TextBlock{Text=expansion,Foreground=Transcript.Muted,FontSize=14,
                     TextWrapping=TextWrapping.Wrap,Margin=new Thickness(2,4,0,0)});
             if(!String.IsNullOrWhiteSpace(ipa))
-                details.Children.Add(new TextBlock{Text=language=="en"?Pronunciation.EnglishDisplay(ipa):ipa,
+                details.Children.Add(new TextBlock{FontFamily=UiFonts.Phonetic,Text=language=="en"?Pronunciation.EnglishDisplay(ipa):ipa,
                     Foreground=Transcript.Muted,FontSize=14,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(2,3,0,0)});
             if(source!=null && target!=null){
                 bool brief=(before??"").Length+original.Length+(after??"").Length<=230 && translated.Length<=175 &&
@@ -217,12 +217,13 @@ namespace Pisces
             AutomationProperties.SetName(copy,"复制回答");
             DockPanel.SetDock(copy,Dock.Right);
             DispatcherTimer reset=null;
-            copy.Click+=delegate{
-                bool ok=TryCopyText(answer);
-                UiSound.Copy(ok);
+            copy.Click+=async delegate{
+                var result=await CopyText(answer);
+                if(result==CopySelection.WriteResult.Superseded)return;
+                bool ok=result==CopySelection.WriteResult.Copied;
                 copy.Content=ok?"\uE73E":"\uE7BA";
                 copy.Foreground=ok?Transcript.Ink:RhineArt.Ink("#923D1A");
-                copy.ToolTip=ok?"回答已复制":"剪贴板正被占用，请再试一次。";
+                copy.ToolTip=CopySelection.Message(result,"回答已复制");
                 if(reset!=null){reset.Stop();reset.Start();return;}
                 reset=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(1400)};
                 reset.Tick+=delegate{

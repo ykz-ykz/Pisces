@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 Add-Type -AssemblyName PresentationFramework
 $app=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $ProductPath).Path))
-$g=[Windows.Markup.XamlReader]::Load($app.GetManifestResourceStream('Pisces.Reader.xaml'))
+$g=$app.GetType('Pisces.LensWindow').GetMethod('ReadWorkspace',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,$null)
 function Get-Part($name){$g.FindName($name)}
 # Exercise layout in isolation, without initializing accounts, hotkeys or the tray.
 $type=$app.GetType('Pisces.LensWindow',$true)
@@ -36,6 +36,7 @@ foreach($name in 'TranslationMenu','HomeTranslate','Send','RecentContinue','Star
     "PASS $name round ends"
 }
 (Get-Part StudyHeroWord).Text='attach'
+(Get-Part StudyHeroWord).FontFamily=$app.GetType('Pisces.UiFonts').GetMethod('Heading',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,@('attach'))
 (Get-Part StudyProgressText).Text='10 / 12'
 (Get-Part StudyContextText).Text='The contract attaches certain obligations to the agreement.'
 foreach($dim in @(@(410,355),@(650,465),@(838,592),@(1280,800))){

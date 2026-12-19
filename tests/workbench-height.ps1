@@ -4,7 +4,7 @@ param([string]$ProductPath=(Join-Path (Split-Path -Parent $PSScriptRoot) 'Pisces
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,System.Drawing,System.Windows.Forms
 $app=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $ProductPath).Path))
-$view=[Windows.Markup.XamlReader]::Load($app.GetManifestResourceStream('Pisces.Reader.xaml'))
+$view=$app.GetType('Pisces.LensWindow').GetMethod('ReadWorkspace',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,$null)
 $t=$app.GetType('Pisces.LensWindow',$true)
 $flags=[Reflection.BindingFlags]'NonPublic,Instance'
 $owner=[Runtime.Serialization.FormatterServices]::GetUninitializedObject($t)
